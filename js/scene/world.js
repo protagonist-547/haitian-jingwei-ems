@@ -1,0 +1,22 @@
+// 海洋场景：多层正弦波顶点位移、法线高光、渐变天空与昼夜灯光。
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
+export function createWorld(container) {
+  const scene = new THREE.Scene(); scene.fog = new THREE.FogExp2('#0b293e', .0016);
+  const camera = new THREE.PerspectiveCamera(43, innerWidth / innerHeight, .1, 1400); camera.position.set(85,64,92);
+  const renderer = new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+  renderer.setPixelRatio(Math.min(devicePixelRatio,1.5)); renderer.setSize(innerWidth,innerHeight); renderer.outputColorSpace=THREE.SRGBColorSpace; renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.25; container.append(renderer.domElement);
+  const labels=new CSS2DRenderer(); labels.domElement.className='labels'; labels.setSize(innerWidth,innerHeight); container.append(labels.domElement);
+  const controls=new OrbitControls(camera,renderer.domElement); controls.target.set(0,6,0); controls.enableDamping=true; controls.dampingFactor=.07; controls.maxPolarAngle=Math.PI*.59; controls.minDistance=5; controls.maxDistance=200;
+  const ambient=new THREE.HemisphereLight('#b5e0f7','#284450',2.2); scene.add(ambient);
+  const sun=new THREE.DirectionalLight('#fff2d1',3.4); sun.position.set(-30,90,40); scene.add(sun);
+  const fill=new THREE.DirectionalLight('#62cde5',1.6); fill.position.set(40,35,-40); scene.add(fill);
+  const sky=new THREE.Mesh(new THREE.SphereGeometry(650,32,16),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,uniforms:{night:{value:0}},vertexShader:'varying vec3 vPosition;void main(){vPosition=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',fragmentShader:'varying vec3 vPosition;uniform float night;void main(){float h=smoothstep(-30.,250.,vPosition.y);vec3 c=mix(vec3(.12,.27,.35),vec3(.015,.055,.12),h);gl_FragColor=vec4(c*(1.-night*.65),1.);}'})); scene.add(sky);
+  const water=new THREE.Mesh(new THREE.PlaneGeometry(1100,1100,160,160),new THREE.ShaderMaterial({transparent:true,depthWrite:false,side:THREE.DoubleSide,uniforms:{time:{value:0},amplitude:{value:.45},night:{value:0}},
+    vertexShader:`uniform float time;uniform float amplitude;varying vec3 vWorld;varying vec3 vNormal;varying float vHeight;void main(){vec3 p=position;float a=p.x*.13+time*.7;float b=p.y*.19-time*.9;float c=(p.x+p.y)*.32+time*1.3;float h=amplitude*(sin(a)*.6+cos(b)*.3+sin(c)*.13);p.z=h;vec3 n=normalize(vec3(-amplitude*(cos(a)*.078+cos(c)*.0416),-amplitude*(-sin(b)*.057+cos(c)*.0416),1.));vNormal=normalize(mat3(modelMatrix)*n);vec4 w=modelMatrix*vec4(p,1.);vWorld=w.xyz;vHeight=h;gl_Position=projectionMatrix*viewMatrix*w;}`,
+    fragmentShader:`uniform float night;varying vec3 vWorld;varying vec3 vNormal;varying float vHeight;void main(){vec3 view=normalize(cameraPosition-vWorld);float f=pow(1.-max(dot(view,vNormal),0.),3.);float s=pow(max(dot(reflect(normalize(vec3(-.4,-1.,.5)),vNormal),view),0.),70.);vec3 c=mix(vec3(.014,.11,.16),vec3(.09,.28,.34),f);c+=s*vec3(.4,.65,.7);c+=smoothstep(.45,.7,vHeight)*.035;c*=1.-night*.42;gl_FragColor=vec4(c,.70);}`})); water.rotation.x=-Math.PI/2; water.renderOrder=1; scene.add(water);
+  const ring=new THREE.Mesh(new THREE.RingGeometry(46,46.12,128),new THREE.MeshBasicMaterial({color:'#4b8594',transparent:true,opacity:.2,side:THREE.DoubleSide})); ring.rotation.x=-Math.PI/2; ring.position.y=.15;scene.add(ring);
+  addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);labels.setSize(innerWidth,innerHeight);});
+  return {scene,camera,renderer,controls,labels,update(frame,dt,elapsed){const h=(frame?.clockTimeSec??frame?.simTimeSec??28800)%86400/3600;const night=h<6||h>=18?1:0;water.material.uniforms.time.value=elapsed;water.material.uniforms.amplitude.value=(frame?.environment.waveHeight??1.4)*.24;water.material.uniforms.night.value=night;sky.material.uniforms.night.value=night;sun.intensity=night?.8:3.4;sun.color.set(night?'#82b5ff':'#fff2d1');sun.position.set(Math.cos(h/24*Math.PI*2)*60,night?35:85,45);ambient.intensity=night?1.5:2.2;controls.update();},render(){renderer.render(scene,camera);labels.render(scene,camera);}};
+}
