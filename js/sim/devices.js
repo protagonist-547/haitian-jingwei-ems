@@ -45,13 +45,13 @@ export function generationDevices(environment, scenario, elapsedSec) {
 }
 
 /** 高峰时协调清洗等可中断作业，把总请求限制到 435 kW，保留增氧与通信。 */
-export function platformLoads(environment, scenario, elapsedSec) {
+export function platformLoads(environment, scenario, elapsedSec, work = null) {
   const hour = environment.hour;
   const night = hour < 6 || hour >= 18;
   const feed = (hour >= 6 && hour < 7) || (hour >= 12 && hour < 13) || (hour >= 18 && hour < 19);
   const livingPeak = (hour >= 6 && hour < 9) || (hour >= 18 && hour < 22);
   const powers = {
-    feeding: scenario.peak || feed ? rated.feeding : CONFIG.loads.feedingStandbyKw,
+    lift: 0, feeding: scenario.peak || feed ? rated.feeding : CONFIG.loads.feedingStandbyKw,
     oxygen: rated.oxygen * (night ? CONFIG.loads.nightOxygenFactor : 1),
     pump: rated.pump * (1 + CONFIG.loads.pumpVariation * Math.sin(elapsedSec / 31)),
     cleaning: scenario.peak || (hour >= 10 && hour < 14) ? rated.cleaning : 0,
@@ -60,12 +60,21 @@ export function platformLoads(environment, scenario, elapsedSec) {
     living: scenario.peak || livingPeak ? rated.living : CONFIG.loads.livingOffPeakKw,
     lighting: night ? rated.lighting : 0,
   };
+  if (work) work.requests(powers, elapsedSec);
   const uncoordinated = { ...powers };
-  let excess = scenario.peak ? Math.max(0, Object.values(powers).reduce((a, b) => a + b, 0) - CONFIG.loads.peakLimitKw) : 0;
-  for (const id of ['cleaning', 'cold']) {
+  let excess = Math.max(0, Object.values(powers).reduce((a, b) => a + b, 0) - CONFIG.loads.peakLimitKw);
+  for (const id of ['cleaning', 'cold', 'lift']) {
     const reduction = Math.min(powers[id], excess);
     powers[id] -= reduction;
     excess -= reduction;
   }
   return LOADS.map(load => ({ ...load, requestedKw: powers[load.id], originalRequestedKw: uncoordinated[load.id], coordinatedKw: uncoordinated[load.id] - powers[load.id], powerKw: powers[load.id], shed: false, unservedKw: 0 }));
+}
+
+/** 日照为零或静风时，历史波动判据仍可处于恢复观察期，零出力本身不表示设备损坏。 */
+export function resourceIdle(device,environment){
+  return !device?.fault && device?.powerKw===0 && (
+    (device.id==='wind' && environment.windSpeed<CONFIG.wind.cutIn) ||
+    (device.id==='pv' && environment.irradiance<=0)
+  );
 }

@@ -6,7 +6,7 @@
 export const COLORS = {
   wind: '#22d3ee', pv: '#facc15', wave: '#3b82f6', tidal: '#a855f7',
   storage: '#22c55e', diesel: '#f97316', loads: '#e2e8f0',
-  bus: '#e2e8f0', alarm: '#ef4444',
+  bus: '#e2e8f0', alarm: '#ef4444', recovering: '#ffb554',
 };
 
 /** 统一设备名称、额定容量和颜色，供仿真、标签与图表共同引用。 */
@@ -22,6 +22,7 @@ export const DEVICE_META = {
 
 /** 通信不可切除；增氧在其他可切负载均已退出后才允许切除。 */
 export const LOADS = [
+  { id: 'lift', name: '网衣升降', ratedKw: 36, priority: 2, sheddable: true },
   { id: 'feeding', name: '投喂系统', ratedKw: 80, priority: 3, sheddable: true },
   { id: 'oxygen', name: '增氧系统', ratedKw: 60, priority: 6, sheddable: true },
   { id: 'pump', name: '水循环泵', ratedKw: 120, priority: 4, sheddable: true },
@@ -34,7 +35,7 @@ export const LOADS = [
 
 export const SCENARIOS = {
   normal: '正常工况', typhoon: '台风阵风', rain: '连续阴雨',
-  night: '夜间静风', fault: '波浪能故障',
+  night: '夜间静风', fault: '波浪能故障', hypoxia:'低氧来流',
 };
 
 /** 阈值、容量与物理模型统一采用秒、千瓦、千瓦时及百分比小数。 */
@@ -54,6 +55,11 @@ export const CONFIG = {
   // 装置温升与心跳仅用于演示估计，不是电热设计结果或网络实测。
   rectifier: { mpptEfficiency: 0.98, ambientRiseC: 15, loadRiseC: 20, referenceThroughputKw: 1500, baseRiseC: 8, baseLoadRiseC: 10, heartbeatBaseMs: 20, heartbeatSwingMs: 3, heartbeatTimeScaleSec: 9 },
   environment: { ambientTemp: 24, normalCloud: 0.9, rainCloud: 0.12, ouReversion: 0.04, ouNoise: 0.045, seed: 20261202 },
+  // 六笼分别驱动卷扬、投喂和增氧。网深与作业效率只用于交互推演。
+  farm: { count: 6, pitch: 37, radius: 19.6, depth: 14, initialDepth: { A05: 12.5 }, shallow: 8, liftMps: 0.01,
+    boostKw: 3, feedingKgPerKwh: 8, oxygenTarget: 6, fishPerPen: 64,
+    // A03 低氧来流为局部混合推演参数，不代表任何具体养殖品种的安全标准。
+    inflow:{pen:'A03',equilibrium:5.55,mixingSec:150} },
   loads: { peakLimitKw: 435, pumpVariation: 0.05, nightOxygenFactor: 1.3, feedingStandbyKw: 5, coldMinKw: 48, livingOffPeakKw: 28 },
   ems: {
     changeWindowSec: 10, changeThreshold: 0.3,

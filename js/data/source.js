@@ -7,6 +7,7 @@
 import { CONFIG, DEVICE_META, SCENARIOS } from '../config.js';
 import { Environment } from '../sim/environment.js';
 import { generationDevices, platformLoads } from '../sim/devices.js';
+import { Farm } from '../sim/farm.js';
 import { EMS } from '../sim/ems.js';
 
 /** 管理订阅与生命周期的公共数据源基类。 */
@@ -51,6 +52,7 @@ export class SimulatedSource extends DataSource {
     this.clockTimeSec = this.simTimeSec;
     this.environmentModel = new Environment();
     this.ems = new EMS();
+    this.farm = new Farm();
     this.counters = new Map();
     this.frame = this.buildFrame(0);
     this.recordHistory();
@@ -63,11 +65,33 @@ export class SimulatedSource extends DataSource {
     const previous = this.scenario.weather;
     const previousPeak = this.scenario.peak;
     this.scenario = { ...this.scenario, ...scenario };
-    if (scenario.weather === 'normal' && previous !== 'normal') this.clockTimeSec = Math.floor(this.clockTimeSec / 86400) * 86400 + 8 * 3600;
-    if (scenario.weather === 'night' && previous !== 'night') this.clockTimeSec = Math.floor(this.clockTimeSec / 86400) * 86400 + 22 * 3600;
+    // 白天解除故障、低氧或风雨时保持原时刻。跨昼夜演示只向前跳到指定时刻。
+    const daySec=this.clockTimeSec%86400;
+    const night=scenario.weather==='night'&&previous!=='night';
+    const morning=scenario.weather==='normal'&&previous!=='normal'&&(previous==='night'||daySec>=18*3600||daySec<6*3600);
+    if(night||morning){
+      const hour=night?22:CONFIG.clock.initialHour;
+      this.clockTimeSec+=(hour*3600-daySec+86400)%86400;
+    }
+    this.ems.time=this.eventTime();
     this.ems.log('演示工况切换', SCENARIOS[this.scenario.weather], this.scenario.peak ? '负载高峰已叠加' : '按日内负载规律运行', 'system', 'scenario');
     if (this.scenario.peak && !previousPeak) this.ems.log('全作业原始请求可能超过435 kW', '协调清洗与冷库作业功率', '总请求限制到435 kW，增氧与通信不参与协调；与故障切负荷分别统计', 'loads', 'coordination');
-    this.emitFrame(this.buildFrame(0));
+    const frame=this.buildFrame(0);
+    this.recordHistory(frame);
+    this.emitFrame(frame);
+  }
+
+  /** 作业与工况同样在零时长帧立即重算，不提前积分电量。 */
+  operate(index, action) {
+    if (!this.farm.command(index, action)) return false;
+    const name = { feed: '投喂切换', boost: '增氧切换', clean: '清网切换', pump:'循环泵调速', up: '提网', down: '下放', stop: '卷扬停止', auto: '恢复自动' }[action];
+    const frame = this.buildFrame(0);
+    const u = frame.pens[index];
+    this.ems.log(u.id + ' 作业指令', name, '本笼实际供电 ' + u.total.toFixed(1) + ' kW', 'loads', 'dispatch');
+    frame.ems.logs = [...this.ems.logs];
+    this.recordHistory(frame);
+    this.emitFrame(frame);
+    return true;
   }
 
   setSpeed(multiplier) {
@@ -100,14 +124,28 @@ export class SimulatedSource extends DataSource {
     return this.frame;
   }
 
+  /** 跨日记录携带相对日序，避免将前一晚的启机记录误读成今天的未来事件。 */
+  eventTime(time=new Date(this.clockTimeSec*1000).toISOString().slice(11,19)) {
+    const day=Math.floor(this.clockTimeSec/86400)+1;
+    return (day>1?'D'+day+' ':'')+time;
+  }
+
   /** 生成统一数据帧；所有控制时长使用 elapsedSec，显示时间可独立跳转。 */
   buildFrame(dt) {
     const environment = this.environmentModel.sample(this.elapsedSec, this.clockTimeSec, this.scenario.weather, dt > 0);
     const timestamp = new Date(Date.parse(`${CONFIG.date}T00:00:00Z`) + this.clockTimeSec * 1000).toISOString().slice(0, 19) + CONFIG.timezoneOffset;
-    this.ems.time = timestamp.slice(11, 19);
+    this.ems.time = this.eventTime(timestamp.slice(11,19));
     const rawDevices = generationDevices(environment, this.scenario, this.elapsedSec);
-    const loads = platformLoads(environment, this.scenario, this.elapsedSec);
+    const loads = platformLoads(environment, this.scenario, this.elapsedSec, this.farm);
     const result = this.ems.update(rawDevices, loads, this.elapsedSec, dt);
+    const before=this.farm.units.map(u=>u.oxygen<CONFIG.farm.oxygenTarget);
+    const pens=this.farm.settle(result.loads,environment,this.elapsedSec,dt,this.scenario.weather);
+    for(const [index,pen] of pens.entries()){
+      const low=pen.oxygen<CONFIG.farm.oxygenTarget;
+      if(low===before[index])continue;
+      this.ems.log(pen.id+' 溶氧 '+pen.oxygen.toFixed(3)+' mg/L',pen.id+(low?' 溶氧偏低':' 溶氧恢复'),
+        '深水增氧 '+pen.kw.oxygen.toFixed(1)+' kW',pen.id,'water');
+    }
     const zeroMetrics = { change10Pct: 0, std60Pct: 0, deviationPct: 0 };
     const additional = [
       { id: 'storage', powerKw: result.storage.powerKw, units: [] },
@@ -115,34 +153,47 @@ export class SimulatedSource extends DataSource {
       { id: 'loads', powerKw: result.bus.totalLoadKw, units: result.loads.map(load => ({ id: load.id, powerKw: load.powerKw, alarm: load.unservedKw > 0 })) },
     ].map(device => ({ ...DEVICE_META[device.id], availableKw: device.powerKw, alarm: false, alarmReason: '', metrics: { ...zeroMetrics }, fault: false, ...device }));
     const devices = [...result.devices, ...additional].map(device => {
+      // 分机电量按调度后的实供积分，不能用机组总量平均分配。
+      if(['wave','wind','tidal'].includes(device.id)) for(const u of device.units){
+        const totals=this.counters.get(u.id)||{energyKwh:0,runTimeSec:0};
+        totals.energyKwh+=u.powerKw*dt/3600;
+        if(u.powerKw>.01)totals.runTimeSec+=dt;
+        this.counters.set(u.id,totals);
+        Object.assign(u,totals);
+      }
       const counter = this.counters.get(device.id) || { energyKwh: 0, runTimeSec: 0 };
       counter.energyKwh += Math.abs(device.powerKw) * dt / 3600;
       if (Math.abs(device.powerKw) > 0.01) counter.runTimeSec += dt;
       this.counters.set(device.id, counter);
-      return { ...device, ...counter, voltageV: CONFIG.bus.voltageV, currentA: device.powerKw * 1000 / CONFIG.bus.voltageV, voltageBasis: '直流等效接口（仿真）', efficiency: device.id === 'storage' ? (device.powerKw >= 0 ? CONFIG.storage.chargeEfficiency : CONFIG.storage.dischargeEfficiency) : 1 - CONFIG.bus.lossFraction };
+      return { ...device, ...counter, voltageV: result.bus.voltageV, currentA: result.bus.voltageV>0 ? device.powerKw * 1000 / result.bus.voltageV : 0, voltageBasis: '直流等效接口（仿真）', efficiency: device.id === 'storage' ? (device.powerKw >= 0 ? CONFIG.storage.chargeEfficiency : CONFIG.storage.dischargeEfficiency) : 1 - CONFIG.bus.lossFraction };
     });
     const throughputKw = result.bus.totalGenerationKw + Math.max(0, -result.storage.powerKw);
     return {
       timestamp, simTimeSec: this.simTimeSec, clockTimeSec: this.clockTimeSec, simulationElapsedSec: this.elapsedSec,
       simulated: true, parameterStatus: CONFIG.parameterStatus, scenario: { ...this.scenario },
-      environment, ...result, devices,
+      environment, ...result, devices, pens,
       rectifier: {
         simulated: true, temperatureC: environment.ambientTemp + CONFIG.rectifier.ambientRiseC + CONFIG.rectifier.loadRiseC * throughputKw / CONFIG.rectifier.referenceThroughputKw,
         baseTemperatureC: environment.ambientTemp + CONFIG.rectifier.baseRiseC + CONFIG.rectifier.baseLoadRiseC * throughputKw / CONFIG.rectifier.referenceThroughputKw,
         efficiency: 1 - CONFIG.bus.lossFraction, mpptEfficiency: CONFIG.rectifier.mpptEfficiency,
-        heartbeatMs: CONFIG.rectifier.heartbeatBaseMs + CONFIG.rectifier.heartbeatSwingMs * Math.sin(this.elapsedSec / CONFIG.rectifier.heartbeatTimeScaleSec), protectionClosed: true,
+        heartbeatMs: CONFIG.rectifier.heartbeatBaseMs + CONFIG.rectifier.heartbeatSwingMs * Math.sin(this.elapsedSec / CONFIG.rectifier.heartbeatTimeScaleSec), protectionClosed: !devices.some(d=>d.units?.some(u=>u.fault)),
       },
     };
   }
 
   /** 历史只记录实际推进的数据；启动时不伪造过去八小时的采样。 */
-  recordHistory() {
-    const f = this.frame;
+  recordHistory(f=this.frame) {
     const power = Object.fromEntries(f.devices.map(device => [device.id, device.powerKw]));
-    const sample = { simTimeSec: f.simTimeSec, clockTimeSec: f.clockTimeSec, wind: power.wind, pv: power.pv, wave: power.wave, tidal: power.tidal, diesel: power.diesel, load: power.loads, soc: f.storage.soc, busVoltage: f.bus.voltageV, power };
+    for(const device of f.devices)if(['wave','wind','tidal'].includes(device.id)){
+      for(const unit of device.units)power[unit.id]=unit.powerKw;
+    }
+    const sample = { simTimeSec: f.simTimeSec, clockTimeSec: f.clockTimeSec, wind: power.wind, pv: power.pv, wave: power.wave, tidal: power.tidal, diesel: power.diesel, load: power.loads, soc: f.storage.soc, busVoltage: f.bus.voltageV, generation: f.bus.totalGenerationKw, oxygen: f.pens.map(u => u.oxygen), power };
+    // 暂停中或同一秒内切换工况时覆盖该秒快照，保持时标唯一，不重复积分。
+    if(this.history.at(-1)?.simTimeSec===sample.simTimeSec)this.history.pop();
     this.history.push(sample);
     if (this.history.length > CONFIG.history.seconds) this.history.shift();
     if (this.elapsedSec % CONFIG.history.minuteIntervalSec === 0) {
+      if(this.hourly.at(-1)?.simTimeSec===sample.simTimeSec)this.hourly.pop();
       this.hourly.push(sample);
       if (this.hourly.length > CONFIG.history.minutes) this.hourly.shift();
     }

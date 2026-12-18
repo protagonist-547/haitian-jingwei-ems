@@ -1,11 +1,104 @@
 <!doctype html>
-<!-- 海天经纬数字孪生：全部资源同源加载，当前数据为仿真。 -->
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#041321"><link rel="icon" href="data:,"><title>海天经纬 · 深远海能源数字孪生</title><link rel="stylesheet" href="./css/style.css"><script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}</script></head><body>
-<div id="viewport" aria-label="可旋转缩放的养殖平台三维场景"></div>
-<header class="topbar"><a class="brand" href="./"><span class="brand-mark">纬</span><span><strong>海天经纬</strong><small>深远海养殖 · 能源管理系统</small></span></a><div class="top-separator"></div><div class="clock-block"><small>仿真时钟</small><strong id="clock">08:00:00</strong></div><div id="weather-summary">海洋环境初始化中</div><div class="speed-control"><button id="pause" aria-label="暂停仿真">Ⅱ</button><label for="speed">推演速度</label><input id="speed" type="range" min="1" max="600" value="60"><output id="speed-value">60×</output></div><span id="tension" class="status-badge" data-level="NORMAL">● 正常</span><button id="sidebar-toggle" title="收起或展开侧栏">◫</button></header>
-<nav class="view-nav"><span class="live-dot"></span><span id="breadcrumb">数字孪生 / 全景总览</span><button id="back" hidden>返回上一级</button><button id="overview" hidden>回到全景</button><span class="simulation-note">仿真演示 · 参数为场景假设</span></nav>
-<aside id="left-panel" class="side-panel left-panel" aria-label="运行数据"><section class="panel-section"><div class="section-heading"><h2>能源运行总览</h2><small>全平台</small></div><div class="metric-grid"><div class="metric"><span>可再生能源装机</span><strong class="metric-value">1,000 <small>kW</small></strong></div><div class="metric"><span>储能容量</span><strong class="metric-value">1.2 <small>MWh</small></strong></div></div><p class="muted">正在加载本地场景与仿真数据。</p></section></aside>
-<main class="stage-overlay"><div class="stage-heading"><span class="panel-kicker">离岸能源自治 · 数字孪生</span><h1 id="stage-title">海上能源，一览全局</h1><p id="stage-subtitle">多源互补 · 储能稳供 · 智能调度</p></div><div class="stage-footer"><span>拖动旋转 · 滚轮缩放 · 点击设备深入查看</span><span id="fps">— 帧/秒</span></div><div class="compass">北<div>✦</div></div></main>
-<aside id="right-panel" class="side-panel right-panel" aria-label="能源调度"><section class="panel-section"><div class="section-heading"><h2>多源协同调度</h2><small>EMS</small></div><p>风 · 光 · 波 · 流 · 储</p><p class="muted">中央能源舱汇集各路能源，储能与备用机组共同保障关键负载。</p><img class="intro-photo" src="./assets/device_photo.jpg" alt="整流与储能装置原型"></section></aside>
-<footer id="scenario-bar" class="scenario-bar"><span class="scenario-label">工况推演</span><button data-weather="normal" class="active">正常工况</button><button data-weather="typhoon">台风阵风</button><button data-weather="rain">连续阴雨</button><button data-weather="night">夜间静风</button><button data-weather="fault">波浪能故障</button><span class="scenario-divider"></span><button id="peak" aria-pressed="false">＋ 负载高峰</button></footer>
-<div id="model-tooltip" role="tooltip" hidden></div><dialog id="photo-dialog"><button class="dialog-close" aria-label="关闭图片">×</button><img alt="装置原型放大对照"></dialog><script type="module" src="./js/main.js"></script></body></html>
+<!-- 海天经纬仿真演示。所有脚本、字体回退和图标均可离线使用。 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#061725">
+  <link rel="icon" href="data:,">
+  <title>海天经纬 · 深远海养殖能源管理系统</title>
+  <link rel="preload" as="image" href="./assets/seaaxis.png">
+  <link rel="stylesheet" href="./css/style.css">
+  <script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}</script>
+  <!-- 先并行请求核心渲染库，避免依次解析界面、场景、仿真模块后才启动大文件传输。 -->
+  <link rel="modulepreload" href="./vendor/three/three.module.js">
+  <link rel="modulepreload" href="./vendor/echarts/echarts.esm.min.js">
+  <link rel="modulepreload" href="./js/main.js">
+  <link rel="modulepreload" href="./js/scene/world.js">
+  <link rel="modulepreload" href="./js/ui/panels.js">
+  <link rel="modulepreload" href="./js/sim/farm.js">
+  <link rel="modulepreload" href="./js/scene/structure.js">
+  <!-- 子模块均在首屏使用，提前并行请求以减少跨境网络下的串行往返。 -->
+  <link rel="modulepreload" href="./js/config.js">
+  <link rel="modulepreload" href="./js/data/source.js">
+  <link rel="modulepreload" href="./js/scene/cages.js">
+  <link rel="modulepreload" href="./js/scene/camera.js">
+  <link rel="modulepreload" href="./js/scene/fish.js">
+  <link rel="modulepreload" href="./js/scene/flows.js">
+  <link rel="modulepreload" href="./js/scene/island.js">
+  <link rel="modulepreload" href="./js/scene/platform.js">
+  <link rel="modulepreload" href="./js/scene/rectifier.js">
+  <link rel="modulepreload" href="./js/sim/devices.js">
+  <link rel="modulepreload" href="./js/sim/ems.js">
+  <link rel="modulepreload" href="./js/sim/environment.js">
+  <link rel="modulepreload" href="./js/sim/school.js">
+  <link rel="modulepreload" href="./js/ui/alerts.js">
+  <link rel="modulepreload" href="./js/ui/anchors.js">
+  <link rel="modulepreload" href="./js/ui/charts.js">
+  <link rel="modulepreload" href="./js/ui/farm.js">
+  <link rel="modulepreload" href="./js/ui/icons.js">
+  <link rel="modulepreload" href="./js/ui/inspection.js">
+  <link rel="modulepreload" href="./vendor/three/examples/jsm/controls/OrbitControls.js">
+  <link rel="modulepreload" href="./vendor/three/examples/jsm/renderers/CSS2DRenderer.js">
+</head>
+<body data-view="OVERVIEW">
+  <div id="viewport" aria-label="可旋转和缩放的离岸养殖平台"></div>
+  <div class="studio" aria-hidden="true"></div>
+  <header class="topbar">
+    <a class="brand" href="./" title="重新开始仿真"><span class="brand-mark"></span><span><strong>海天经纬</strong><small>SeaAxis</small></span></a>
+    <nav id="routes" aria-label="主要视图">
+      <button data-route="GRID" data-icon="pulse">能源调度</button>
+      <button data-route="RECTIFIER" data-icon="bolt">整流汇流</button>
+      <button data-route="OVERVIEW" class="product active" data-icon="home" aria-label="深远海养殖能源管理系统，返回平台总览" title="平台总览">
+        <span>深远海养殖<wbr>能源管理系统</span>
+      </button>
+      <button data-route="FARM" data-icon="hex">养殖作业</button>
+      <button data-route="DIVE" data-icon="fish">水下生态</button>
+    </nav>
+    <div class="top-tools">
+      <button data-go="GRID" id="tension" class="status-badge" data-level="NORMAL" title="能源紧张度">● 正常</button>
+      <div class="clock-block"><small>仿真推演</small><strong id="clock">08:00:00</strong></div>
+      <button id="sidebar-toggle" aria-pressed="false" title="沉浸模式" aria-label="沉浸模式" data-icon="expand"></button>
+    </div>
+  </header>
+  <aside id="left-panel" class="side-panel left-panel" aria-label="能源与供电"></aside>
+  <aside id="right-panel" class="side-panel right-panel" aria-label="运行与生态"></aside>
+  <main class="stage-overlay">
+    <div class="stage-heading">
+      <div>
+        <div class="view-nav"><button id="back" hidden data-icon="back">返回</button><button id="overview" hidden>全景</button></div>
+        <h1 id="stage-title">多能互补养殖平台</h1>
+      </div>
+      <div class="view-tools">
+        <button id="flow-switch" data-icon="bolt" aria-pressed="false">能流</button>
+        <button id="top-switch" data-icon="top" aria-pressed="false">俯视</button>
+        <button id="reset-camera" data-icon="target" title="复位视角" aria-label="复位视角"></button>
+        <button class="drawer-close" data-close-panel title="关闭面板" aria-label="关闭面板">×</button>
+      </div>
+    </div>
+    <div id="center-actions"></div>
+    <div class="stage-footer"><span id="weather-summary"></span><span id="fps"></span></div>
+  </main>
+  <div class="phone-controls"><button aria-expanded="false" aria-controls="left-panel" data-panel="left" data-icon="bolt">供电数据</button><button aria-expanded="false" aria-controls="right-panel" data-panel="right" data-icon="hex">运行控制</button></div>
+  <footer id="scenario-bar" class="scenario-bar">
+    <span class="scenario-label" data-icon="waves">工况</span>
+    <select id="weather-select" aria-label="切换仿真工况"></select>
+    <button data-weather="normal" class="active" data-icon="sun">正常工况</button>
+    <button data-weather="typhoon" data-icon="wind">台风阵风</button>
+    <button data-weather="rain" data-icon="rain">连续阴雨</button>
+    <button data-weather="night" data-icon="moon">夜间静风</button>
+    <button data-weather="fault" data-icon="alert">波浪能故障</button>
+    <button data-weather="hypoxia" data-icon="drop">低氧来流</button>
+    <button id="peak" data-icon="pulse" aria-pressed="false">负载高峰</button>
+    <span class="scenario-divider"></span>
+    <div class="speed-control" title="调整设备和水环境推演速度。鱼群始终按自然秒游动。">
+      <button id="pause" aria-label="暂停仿真" title="暂停或继续">Ⅱ</button>
+      <input id="speed" type="range" min="1" max="600" value="60" aria-label="推演速度">
+      <output id="speed-value" for="speed">60×</output>
+    </div>
+  </footer>
+  <div id="model-tooltip" role="tooltip" hidden></div>
+  <dialog id="photo-dialog"><button class="dialog-close" aria-label="关闭图片">×</button><img alt="装置原型放大对照"></dialog>
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

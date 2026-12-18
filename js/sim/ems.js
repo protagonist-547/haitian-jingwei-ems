@@ -77,7 +77,7 @@ export class EMS {
       if (state.clearSec >= CONFIG.ems.alarmClearSec) state.alarm = false;
     }
     if (state.alarm !== before) this.log(state.alarm ? reasons.join('、') : '波动指标连续正常30秒', state.alarm ? '设备告警与储能快速补偿' : '解除波动告警', state.alarm ? '已联动设备、标签与能流告警' : '恢复正常显示', id, 'alarm');
-    return { metrics, alarm: state.alarm, alarmReason: state.alarm ? (reasons.join('、') || `恢复观察 ${state.clearSec}/30秒`) : '', fault: Boolean(fault) };
+    return { metrics, alarm: state.alarm, recovering:state.alarm&&!reasons.length, alarmReason: state.alarm ? (reasons.join('、') || `恢复观察 ${state.clearSec}/30秒`) : '', fault: Boolean(fault) };
   }
 
   /** 发电源及其子机位分别监控；单机故障会向父设备聚合。 */
@@ -86,7 +86,10 @@ export class EMS {
       const units = device.units.map(unit => ({ ...unit, ...this.monitor(unit.id, unit.powerKw, unit.ratedKw, unit.fault, dt), availableKw: unit.powerKw }));
       const own = this.monitor(device.id, device.powerKw, device.ratedKw, device.fault, dt);
       const childAlarm = units.find(unit => unit.alarm);
-      return { ...device, ...own, availableKw: device.powerKw, units, alarm: own.alarm || Boolean(childAlarm), alarmReason: own.alarmReason || (childAlarm ? `${childAlarm.id}：${childAlarm.alarmReason}` : '') };
+      // 组内仍有触发中的波动或隔离时，优先显示触发原因。
+      const active=units.find(u=>u.alarm&&!u.recovering);
+      const recovering=(own.recovering||(!own.alarm&&!!childAlarm))&&!active;
+      return { ...device, ...own, recovering, availableKw: device.powerKw, units, alarm: own.alarm || Boolean(childAlarm), alarmReason: own.recovering&&active?active.alarmReason:own.alarmReason || (childAlarm ? `${childAlarm.id}：${childAlarm.alarmReason}` : '') };
     });
   }
 
@@ -215,6 +218,14 @@ export class EMS {
       this.log('供需与储能可支撑时间变化', '更新能源紧张度', { NORMAL: '正常', MEDIUM: '关注', HIGH: '紧张', CRITICAL: '短缺' }[this.level], 'system', 'tension');
     }
     const running = this.units.some(unit => unit.running);
+    // 秒级母线电压估算。功率突变产生短时偏移，闭环调节按 7 秒时间常数恢复，
+    // 稳态下储能放电对应轻微压降。这里不推断变换器开关纹波或工程稳压性能。
+    const demand = requestedLoadKw - renewableAvailableKw * eta;
+    const change = demand - (this.lastDemandKw ?? demand);
+    this.lastDemandKw = demand;
+    this.deviationV = Math.max(-9, Math.min(9, (this.deviationV || 0) * Math.exp(-dt/7) - .046 * change));
+    const disconnected = totalGenerationKw <= 1e-9 && storagePowerKw >= 0 && loads.some(load => load.unservedKw > 0);
+    const voltageV = disconnected ? 0 : CONFIG.bus.voltageV + this.deviationV + 4 * storagePowerKw / c.maxPowerKw;
     return {
       devices, loads,
       storage: { capacityKwh: c.capacityKwh, soc: this.soc, powerKw: storagePowerKw, batteryPowerKw, mode, maxChargeKw: c.maxPowerKw, maxDischargeKw: c.maxPowerKw, holdHours: finalTension.holdHours, availableKwh: finalTension.availableKwh, deliverableKwh: finalTension.deliverableKwh },
@@ -224,7 +235,7 @@ export class EMS {
         criteria: { isCritical: finalTension.level === 'CRITICAL', criticalDurationSec: this.criticalDuration, deficitExceeds400Kw: deficitKw > CONFIG.diesel.unitKw, socAbove60: this.soc > CONFIG.diesel.stopSoc, surplusDurationSec: this.surplusDuration, minRunTimeSec: running ? Math.min(...this.units.filter(unit => unit.running).map(unit => unit.runTimeSec)) : 0, renewableSurplus: renewableAvailableKw * eta > requestedLoadKw, startRemainingSec: Math.max(0, CONFIG.diesel.startDelaySec - this.criticalDuration), stopSurplusRemainingSec: Math.max(0, CONFIG.diesel.surplusStopSec - this.surplusDuration) },
       },
       bus: {
-        voltageV: totalGenerationKw <= 1e-9 && storagePowerKw >= 0 && loads.some(load => load.unservedKw > 0) ? 0 : CONFIG.bus.voltageV + 1.5 * Math.sin(elapsedSec / 14) + storagePowerKw / c.maxPowerKw,
+        voltageV,
         renewableKw: devices.reduce((sum, device) => sum + device.powerKw, 0), renewableAvailableKw, deficitKw,
         totalGenerationKw, totalLoadKw, requestedLoadKw, conversionLossKw, curtailedKw, balanceErrorPct,
         coordinationKw: loads.reduce((sum, load) => sum + load.coordinatedKw, 0),
