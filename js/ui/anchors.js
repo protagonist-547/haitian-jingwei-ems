@@ -23,6 +23,7 @@ export function createAnnotations(platform,rectifier,camera) {
   for (const [id,d] of platform.devices) {
     const path=document.createElementNS(leaders.namespaceURI,'path');
     path.setAttribute('stroke',d.labelElement.style.getPropertyValue('--device-color'));
+    path.dataset.source=id;
     leaders.append(path);links.set(id,path);
   }
   const markers=pens.map((p,i)=>{
@@ -37,12 +38,17 @@ export function createAnnotations(platform,rectifier,camera) {
     if (rectifier.explodedAmount<=.85) return;
     const slim=bounds.width<545;
     const widePhone=innerHeight<530&&innerWidth<=1150;
-    const top=widePhone?bounds.top+49:Math.max(125,bounds.top+(slim?88:93),innerHeight*.202);
-    const bottom=widePhone?bounds.bottom-58:Math.min(innerHeight*.78,bounds.bottom-(innerWidth<=1150?189:109));
+    const shortPortrait=innerWidth<=1150&&!widePhone&&innerHeight<640;
     const inset=clamp(bounds.width*.027,2,34);
+    // 横屏两列向外展开，左列八个部件可用到复位键左侧的留白。
+    const half=Math.min(bounds.width,innerHeight*(widePhone?1.78:1.14))*.5-inset;
     for(const [column,ids] of columns.entries()){
       const side=column?1:-1;
-      const outer=innerWidth*.5+side*(Math.min(bounds.width,innerHeight*1.14)*.5-inset);
+      const outer=innerWidth*.5+side*half;
+      const top=widePhone?bounds.top+(column?49:31):shortPortrait?
+        bounds.top+52+.33*(innerHeight-530):Math.max(125,bounds.top+(slim?88:93),innerHeight*.202);
+      const bottom=widePhone?bounds.bottom-58:shortPortrait?
+        Math.min(bounds.bottom-131,top+7*36):Math.min(innerHeight*.78,bounds.bottom-(innerWidth<=1150?189:109));
       ids.forEach((id,row)=>{
         const part=rectifier.parts[id-1];
         const anchor=part.pin.position;
@@ -68,6 +74,11 @@ export function createAnnotations(platform,rectifier,camera) {
           screenToLocal(position,outer-side*(width+Math.min(20,inset)),lane,z,camera,part.label.parent);
           coords.setXYZ(2,position.x,position.y,position.z);
           screenToLocal(position,px,lane,z,camera,part.label.parent);
+        }else if(id===11&&slim){
+          // 窄屏上先水平引出储能端口，再向下连到编号，和下方插头的引线保持间距。
+          position.copy(anchor).applyMatrix4(part.pin.parent.matrixWorld).project(camera);
+          const x0=xPx(position.x),x1=outer-side*(width+Math.min(20,inset));
+          screenToLocal(position,x0+clamp((x1-x0)*.40,0,28),yPx(position.y),position.z,camera,part.label.parent);
         }else if(id===9||id===12){
           position.copy(anchor).applyMatrix4(part.pin.parent.matrixWorld).project(camera);
           const offset=Math.max(7,Math.min(bounds.width*.018,innerHeight*.018));
@@ -168,6 +179,7 @@ export function createAnnotations(platform,rectifier,camera) {
       diesel:[1,.585],tidal:[1,.86],rectifier:[.5,.17]
     };
     const boxes=[];
+    let loadAnchor;
     for(const [id,d] of platform.devices) {
       const leader=links.get(id);
       const alarm=d.labelElement.classList.contains('alarm');
@@ -179,9 +191,14 @@ export function createAnnotations(platform,rectifier,camera) {
       if(x<bounds.left-6||x>bounds.right+6||y<bounds.top||y>bounds.bottom)continue;
       const [u,v]=positions[id];
       const w=(d.labelElement.offsetWidth|| (small?132:165))/2+2;
-      const offset=Math.min(34,Math.max(0,(bounds.width-innerHeight*1.03)/2));
+      const offset=widePhone&&small?0:Math.min(34,Math.max(0,(bounds.width-innerHeight*1.03)/2));
       let tx=u===.5?mid:u===0?bounds.left+w+offset:bounds.right-w-offset;
       let ty=top+(bottom-top)*v;
+      // 竖屏上下成对的标签至少隔开一行，避免按占比排布时误判为重叠。
+      if(small&&!widePhone&&v>0&&v<1){
+        const gap=innerWidth<=670&&full?39:32;
+        ty=clamp(ty,top+gap,bottom-gap);
+      }
       if(!small&&!widePhone&&id==='loads'){tx=mid+Math.min(121,bounds.width*.143);ty=top+5;}
       if(!small&&!widePhone&&full&&id==='rectifier'){tx=mid-Math.min(94,bounds.width*.095);ty=top+37;}
       if(!full&&id==='rectifier'){
@@ -189,11 +206,20 @@ export function createAnnotations(platform,rectifier,camera) {
         ty=clamp(y-innerHeight*.202,top,bottom);
       }
       if(boxes.some(b=>Math.abs(b.x-tx)<b.w+w&&Math.abs(b.y-ty)<(small?30:37)))continue;
-      boxes.push({x:tx,y:ty,w});
+      boxes.push({x:tx,y:ty,w,sourceX:x,sourceY:y});
       screenToLocal(d.label.position,tx,ty,position.z,camera,d.label.parent);
       d.label.visible=true;
-      const dx=u===.5||!full&&(id==='rectifier'||small&&id==='wave')?tx:tx+(u===0?1:-1)*(w+14);
-      const dogleg=small&&id==='loads'?' H'+(mid-bounds.width*.14)+' V'+(y+Math.min(72,bounds.width*.075)):'';
+      // 竖屏左右告警只隔一个短间隙，引线从各自标签内向设备落下，避免在间隙里回折交叉。
+      let dx=!full&&small?clamp(x,tx-w+11,tx+w-11):
+        u===.5||!full&&id==='rectifier'?tx:tx+(u===0?1:-1)*(w+14);
+      // 平台负载线从上方或侧下方折向主舱，避开网箱笼号和横屏光伏读数。
+      let dogleg='';
+      if(id==='loads'){
+        loadAnchor={x,y};
+        if(widePhone)dx=mid+Math.min(165,bounds.width*.22);
+        else if(small)dx=mid-bounds.width*.14;
+        dogleg=' V'+(small&&!widePhone?y+Math.min(72,bounds.width*.075):y);
+      }
       const trace='M'+tx+','+ty+' L'+dx+','+ty+dogleg+' L'+x+','+y+' m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0';
       if(leader.getAttribute('d')!==trace)leader.setAttribute('d',trace);
     }
@@ -215,9 +241,26 @@ export function createAnnotations(platform,rectifier,camera) {
       const compact=bounds.width<670||widePhone||low&&bounds.width<920||plan&&!low&&!moving,w=(low||moving)?(compact?43:77):compact?21:46;
       if(Math.abs(position.z)>1||x<bounds.left+w||x>bounds.right-w||y<top||y>bottom+20){button.hidden=true;return;}
       // 优先落在网箱中心，若与侧标交叠，在网箱内小幅挪动。空间不足时保留可点击笼号。
-      const gap=compact?26:32;
-      const offset=[0,12,-12,22,-22,32,-32].find(dy=>y+dy>=top&&y+dy<=bottom+20&&
+      // 320 像素竖屏上作业标牌可能恰好压住光伏的引线终点，沿左右余量微调。
+      if(small&&!full&&(moving||low)){
+        for(const b of boxes){
+          if(b.sourceY!==undefined&&Math.abs(y-b.sourceY)<19&&Math.abs(x-b.sourceX)<w+10&&Math.abs(x-b.sourceX)>w-12){
+            const outward=Math.sign(x-b.sourceX);
+            x=clamp(b.sourceX+outward*(w+10),bounds.left+w+5,bounds.right-w-5);
+          }
+        }
+      }
+      const gap=low||moving?(compact?34:42):compact?26:32;
+      // 主舱屋顶靠近背面的网箱。优先让笼号避开负载线终点，再考虑原位。
+      const findOffset=(clear=false)=>[0,12,-12,22,-22,32,-32].find(dy=>y+dy>=top&&y+dy<=bottom+20&&
+        !(clear&&Math.abs(x-loadAnchor.x)<w+7&&Math.abs(y+dy-loadAnchor.y)<(compact?17:20))&&
         !boxes.some(b=>Math.abs(b.x-x)<b.w+w&&Math.abs(b.y-y-dy)<gap));
+      let offset=loadAnchor&&!topView?findOffset(true)??findOffset():findOffset();
+      // 极窄横屏两侧的四行设备占满纵向空间，给最外侧网箱留出向内半个笼号的微调余量。
+      if(offset===undefined&&widePhone){
+        x+=Math.sign(mid-x)*14;
+        offset=findOffset();
+      }
       if(offset===undefined){button.hidden=true;return;}
       y+=offset;boxes.push({x,y,w});
       const power=data.total.toFixed(1)+' kW';

@@ -34,6 +34,12 @@ export function createViewController(world,{onChange=()=>{},onFade=()=>{}}={}){
       delta=vec(6.58,-.465,7.21).applyAxisAngle(vec(0,1,0),p.angle); fov=aspect<.57?83:aspect<.8?80:56;
     }else if(next==='EXPLODED'){
       aim=vec(0,6.14,6);delta=vec(6.33,10.31,37.18).multiplyScalar(Math.max(1,.96*span));fov=38;
+      // 宽而矮的画面上方有参数按钮，下方有工况条。上下盖板都要在两者之间。
+      if(innerWidth<=1150&&innerHeight<530){
+        const space=Math.max(130,innerHeight-142);
+        delta.multiplyScalar(Math.max(1,.675*innerHeight/space));
+        aim.y+=Math.max(0,4.6-.011*innerHeight);
+      }
     }else if(next==='RECTIFIER'){
       aim=vec(0,6.06,7.58);delta=vec(6.25,12.66,19.38).multiplyScalar(Math.max(1,.8*span));fov=39;
     }else delta.multiplyScalar(grow);

@@ -15,7 +15,7 @@ import { createSchools } from './scene/fish.js';
 import { drawIcons, icon } from './ui/icons.js';
 import { pens } from './sim/farm.js';
 import { CONFIG, DEVICE_META } from './config.js';
-import { unitName, signed, chargeReading, usableEnergy, alertUnit, updateAlarms, escapeHtml } from './ui/alerts.js';
+import { cutout, unitName, signed, chargeReading, usableEnergy, alertUnit, updateAlarms, escapeHtml } from './ui/alerts.js';
 const world = createWorld(document.querySelector('#viewport'));
 const platform = createPlatform({ onSelect: id=>{
   const unit=alertUnit(frame.devices.find(d=>d.id===id));
@@ -43,6 +43,22 @@ for(const b of document.querySelectorAll('[data-weather]'))weatherPicker.add(new
 weatherPicker.onchange=()=>setScenario({weather:weatherPicker.value});
 // 关闭按钮并入抽屉首栏，告警置顶时跟随告警栏，收起后归还给视图工具组。
 const drawerClose=$('[data-close-panel]');
+// 矮屏进入作业抽屉先看操作键。调整实际顺序，使键盘焦点、关闭键和视觉顺序相同。
+const shortDrawer=matchMedia('(max-width:1150px) and (max-height:529px)');
+function orderWork(){
+  const operations=$('.operations-card');
+  if(!operations)return;
+  const water=$('.oxygen-history').closest('section');
+  const first=shortDrawer.matches?operations:water;
+  const panel=first.parentElement;
+  if(panel.firstElementChild!==first)panel.prepend(first);
+}
+shortDrawer.addEventListener('change',()=>{orderWork();placeClose();});
+// 面板标题滚出可视区时，固定的入口用关闭符号提示能从原位置收起。
+for(const button of document.querySelectorAll('.phone-controls button')){
+  const panel=document.getElementById(button.getAttribute('aria-controls'));
+  panel.addEventListener('scroll',()=>button.classList.toggle('scrolled',panel.scrollTop>30),{passive:true});
+}
 function placeClose(){
   const side=document.body.dataset.panel;
   const panel=side&&$('#'+side+'-panel');
@@ -182,6 +198,7 @@ function changeView({state,deviceId}) {
   const machine=state==='RECTIFIER'||state==='EXPLODED';
   world.setMode(state);
   panels.setView({state,deviceId,pen,unitId});
+  if(farm||dive)orderWork();
   platform.highlightUnit(unitId);
   flows.setFocus(deviceId);
   rectifier.setFocused(machine);rectifier.setExploded(state==='EXPLODED');
@@ -248,8 +265,10 @@ function updateReadout(){
   const node=$('#center-actions .process-data');
   if(node&&unitId){
     const group=frame.devices.find(d=>d.id===view.deviceId),u=group.units.find(v=>v.id===unitId);
-    const status=u.fault?'故障隔离':u.recovering?'恢复观察':u.alarm?'出力波动':u.powerKw>.01?'供电中':'待机';
+    const stop=cutout(group,frame.environment,u.id);
+    const status=u.fault?'故障隔离':stop?stop:u.recovering?'恢复观察':u.alarm?'出力波动':u.powerKw>.01?'供电中':'待机';
     node.classList.toggle('recovering',!!u.recovering);
+    node.classList.toggle('cutout',!!stop);
     node.dataset.fault=u.fault?'true':'false';
     node.innerHTML='<span>'+unitName(u.id)+' · '+status+'</span><strong>'+u.powerKw.toFixed(2)+' kW</strong>'+
       '<small>'+(incident?'记录 '+escapeHtml(incident.time)+'　':'')+'整组 '+group.powerKw.toFixed(1)+' kW　<span class="storage-value">'+(frame.storage.powerKw<-.01?'放电 ':frame.storage.powerKw>.01?'充电 ':'待机 ')+signed(frame.storage.powerKw)+' kW</span></small>';

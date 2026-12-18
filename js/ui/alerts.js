@@ -1,7 +1,7 @@
 /** 告警与调度展示：只解释标准帧，启停与切负荷决策均由仿真引擎完成。 */
 import { CONFIG, DEVICE_META, SCENARIOS } from '../config.js';
 import { pens } from '../sim/farm.js';
-import { resourceIdle } from '../sim/devices.js';
+import { resourceIdle, windAt } from '../sim/devices.js';
 
 export const LEVEL_NAMES = { NORMAL: '正常', MEDIUM: '关注', HIGH: '紧张', CRITICAL: '短缺' };
 
@@ -87,10 +87,23 @@ export function unitName(id){
   return short&&index?short+index.padStart(2,'0'):DEVICE_META[type]?.name||type;
 }
 
-/** 单一异常子机才绑定单机数值，多机告警或整组波动沿用整组。 */
+/** 用机位风速判断切出，避免把限功率或静风待机误报为保护动作。 */
+export function cutout(group,env,unitId=null){
+  if(group?.id!=='wind')return '';
+  let count=0;
+  for(const [i,u] of group.units.entries()){
+    if(windAt(env.windSpeed,i)<=CONFIG.wind.cutOut)continue;
+    if(u.id===unitId)return '强风切出';
+    count++;
+  }
+  if(unitId||!count)return '';
+  return count===group.units.length?'强风切出':'单机切出';
+}
+
+/** 先定位唯一故障子机。没有故障时，只有单一子机波动才绑定单机数值。 */
 export function alertUnit(device){
   if(!device?.alarm||device.units.length<2)return null;
-  const affected=device.units.filter(u=>u.fault||u.alarm);
+  const affected=device.units.filter(u=>device.fault?u.fault:u.alarm);
   return affected.length===1?affected[0]:null;
 }
 
@@ -107,8 +120,10 @@ function renderAlarm(frame, deviceId = null, unitId = null) {
     if(!unit?.alarm)return '<div class="empty-state">当前无告警</div>';
     const event=frame.ems.logs.findLast(log=>log.type==='alarm'&&log.deviceId===unitId);
     const stamp=event?'<time class="log-time">'+escapeHtml(event.time)+'</time>':'';
-    return '<div class="alarm-banner'+(unit.recovering?' recovering':'')+'" role="status">'+stamp+
-      '<strong>'+unitName(unitId)+'</strong>　'+escapeHtml(unit.alarmReason)+'</div>';
+    // 机位与发生时间独占首行。多项原因仅在顿号之间换行。
+    const reasons=unit.alarmReason.split('、').map(escapeHtml).join('、<wbr>');
+    return '<div class="alarm-banner unit-alert'+(unit.recovering?' recovering':'')+'" role="status">'+
+      '<div>'+stamp+'<strong>'+unitName(unitId)+'</strong></div><div>'+reasons+'</div></div>';
   }
   const water=deviceId?'':frame.pens.filter(p=>p.oxygen<CONFIG.farm.oxygenTarget).map(p=>
     '<button class="alarm-banner water-alert"'+locate(p.id)+'><strong>'+escapeHtml(p.id)+' · 溶氧偏低</strong><span>下限 '+number(CONFIG.farm.oxygenTarget,1)+' mg/L</span><b data-oxygen></b></button>').join('');
@@ -120,7 +135,8 @@ function renderAlarm(frame, deviceId = null, unitId = null) {
     const name=device.name+(unit?' · '+unitName(target):'');
     const idle=resourceIdle(device,frame.environment);
     const rank=device.fault?0:device.recovering?4:idle?3:1;
-    const reason=device.fault?'故障隔离':device.recovering?'恢复观察':idle?
+    const stop=cutout(device,frame.environment,unit?.id);
+    const reason=device.fault?'故障隔离':stop?stop:device.recovering?'恢复观察':idle?
       (device.id==='wind'?'低风速待机':'无光待机'):deviceId?device.alarmReason:'出力波动';
     const style=rank===4?' recovering':rank===3?' waiting':'';
     const tip=(device.recovering?'恢复观察':device.alarmReason)+' · 连续 '+CONFIG.ems.alarmClearSec+' 秒正常消警';

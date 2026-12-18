@@ -35,7 +35,7 @@ function rippleMap() {
 }
 
 const oceanVS = `
-uniform float t, amplitude;
+uniform float t, amplitude, gale;
 varying vec3 P;
 varying vec2 slope;
 void main(){
@@ -45,12 +45,19 @@ void main(){
   vec3 k=amplitude*vec3(.42,.25,.13);
   p.z=dot(k,sin(a));
   slope=vec2(dot(cos(a)*k,vec3(.22,.095,-.54)),dot(cos(a)*k,vec3(.12,-.38,.33)));
+  // 风暴涌浪沿主浪向叠加三列角度接近的波，避免三个固定相位相交成规则的点阵。
+  if(gale>0.){
+    vec3 h=vec3(.159*q.x+.060*q.y+.96*t,.235*q.x+.076*q.y+1.23*t,.36*q.x+.216*q.y+1.46*t);
+    vec3 v=amplitude*vec3(.23,.12,.091);
+    p.z=.69*p.z+dot(v,sin(h));
+    slope=.69*slope+vec2(dot(v*cos(h),vec3(.159,.235,.36)),dot(v*cos(h),vec3(.060,.076,.216)));
+  }
   vec4 w=modelMatrix*vec4(p,1.); P=w.xyz;
   gl_Position=projectionMatrix*viewMatrix*w;
 }`;
 const oceanFS=`
 uniform sampler2D map;
-uniform float t, night, amplitude, storm, tracing;
+uniform float t, night, amplitude, storm, gale, tracing;
 uniform vec2 centers[6];
 uniform vec4 work[6];
 varying vec3 P;
@@ -68,7 +75,7 @@ void main(){
   if(cameraPosition.y<0.){
     float light=pow(max(dot(-v,normalize(vec3(-.34,1.,-.1))),0.),8.);
     vec3 col=mix(vec3(.012,.192,.33),vec3(.34,.82,.88),clamp(.3*a.b+.4*b.b+light*(.25+a.a),0.,1.));
-    gl_FragColor=vec4(col*(1.-night*.67),.97);return;
+    gl_FragColor=vec4(col*(1.-night*.67)*(1.-storm*.32),.97);return;
   }
   float dist=length(cameraPosition-P);
   float f=pow(1.-clamp(dot(n,v),0.,1.),3.);
@@ -117,8 +124,19 @@ void main(){
   col*=1.-(.62-.21*nearDeck)*shadow;
   // 甲板近景减弱细碎反光，远处保留原有波峰亮度。
   col+=spec*(1.-.38*nearDeck)*(1.-.6*tracing)*vec3(1.,.98,.89)*(1.-.96*shadow)*(1.-storm*.73)*(1.-pool*.72);
+  // 雨幕压低远处的反差。阵风时用实际波面高度驱动破碎白浪，网箱内保留可读的回水泡沫。
+  if(storm>0.){
+    float gray=dot(col,vec3(.22,.68,.1));
+    float rain=storm-gale;
+    col=mix(col,gray*vec3(.77,.96,1.13),.49*rain+.21*gale);
+    col*=1.-.32*storm;
+    col=mix(col,vec3(.36,.45,.52),rain*smoothstep(72.,355.,dist)*.68);
+    float crest=P.y*.45+.42*a.a+.14*b.b+.30*c.a;
+    float spray=smoothstep(.54,.91,crest);
+    foam+=gale*spray*(.27+.28*b.a)*(1.-.8*pool)*(1.-nearDeck*.65);
+  }
   col+=foam*vec3(.81,.93,.98)*(1.-nearDeck*.53);
-  col=mix(col,vec3(.53,.73,.8),smoothstep(149.,492.,dist)*.78);
+  col=mix(col,mix(vec3(.53,.73,.8),vec3(.41,.5,.55),storm),smoothstep(149.,492.,dist)*.78);
   col=mix(col,col*vec3(.27,.34,.47),night);
   // 追踪电路时只收敛水面高光，海况、设备颜色和物理时钟保持一致。
   col*=1.-vec3(.40,.245,.145)*tracing;
@@ -145,14 +163,14 @@ function seaLight(scene,uniforms) {
   const rays=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
     depthTest:false,depthWrite:false,transparent:true,blending:THREE.AdditiveBlending,uniforms,
     vertexShader:`varying vec2 uv0;void main(){uv0=uv;gl_Position=vec4(position.xy,0.,1.);}`,
-    fragmentShader:`uniform float t,night;uniform sampler2D map;varying vec2 uv0;
+    fragmentShader:`uniform float t,night,storm;uniform sampler2D map;varying vec2 uv0;
       void main(){
         vec2 p=uv0;float h=1.-p.y;
         float v=(p.x-.38)/(1.+h*.85);
         float a=texture2D(map,vec2(v*1.25+t*.012,.43+t*.014)).b;
         float b=texture2D(map,vec2(v*3.8-t*.011,.86+t*.008)).b;
         float light=pow(.64*a+.36*b,3.)*1.75;
-        gl_FragColor=vec4(vec3(.42,.89,1.),(.013+light*.83)*pow(1.-h,1.78)*(1.-night*.86));
+        gl_FragColor=vec4(vec3(.42,.89,1.),(.013+light*.83)*pow(1.-h,1.78)*(1.-night*.86)*(1.-.68*storm));
       }`
   }));
   rays.frustumCulled=false;rays.renderOrder=9;scene.add(rays);
@@ -168,6 +186,44 @@ function seaLight(scene,uniforms) {
     dust.position.copy(camera.position);dust.position.y+=Math.sin(.34*t);
     dust.rotation.y=t*.025;
   };
+}
+
+// 雨丝在平台上方的三维空间中下落，投影、前后遮挡和长短随镜头变化。
+// 降雨量仅作场景示意。水平位移按风向和风速积分，暂停推演时雨滴与波面一同静止。
+function makeRain(scene,uniforms){
+  const g=new THREE.BufferGeometry(),vertices=[],tails=[];
+  let state=29;
+  const random=()=>((state=Math.imul(state,16807)>>>0)/4294967296);
+  for(let i=0;i<4600;i++){
+    const x=(random()-.5)*224,y=random()*76,z=(random()-.5)*224;
+    const trail=.052+random()*.052;
+    vertices.push(x,y,z,x,y,z);
+    tails.push(0,trail);
+  }
+  g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  g.setAttribute('tail',new THREE.Float32BufferAttribute(tails,1));
+  const rain=new THREE.LineSegments(g,new THREE.ShaderMaterial({
+    transparent:true,depthWrite:false,uniforms,
+    vertexShader:`uniform vec2 drift,breeze;
+      uniform float t,night,tracing;
+      attribute float tail;
+      varying float opacity;
+      void main(){
+        vec3 p=position;
+        p.xz=mod(p.xz+drift+112.,224.)-112.;
+        p.y=mod(p.y-t*11.,76.);
+        vec3 direction=vec3(breeze.x,-11.,breeze.y);
+        p-=direction*tail;
+        vec4 pos=viewMatrix*vec4(p,1.);
+        float edge=1.-smoothstep(82.,112.,max(abs(p.x),abs(p.z)));
+        opacity=(tail>0.?.026:.235)*edge*smoothstep(2.,18.,-pos.z)*(1.-.65*tracing)*(1.-.68*night);
+        gl_Position=projectionMatrix*pos;
+      }`,
+    fragmentShader:`varying float opacity;
+      void main(){gl_FragColor=vec4(.78,.89,.95,opacity);}`
+  }));
+  rain.renderOrder=5;scene.add(rain);
+  return rain;
 }
 
 /** 透视镜头始终以两侧面板之间的空白区为中心。 */
@@ -193,19 +249,21 @@ export function createWorld(container) {
   sun.shadow.mapSize.set(2048,2048);sun.shadow.normalBias=.045;sun.shadow.bias=-.00017;
   scene.add(sun);
   const rim=new THREE.DirectionalLight('#87deff',1.4);rim.position.set(12,35,-68);scene.add(rim);
-  const uniforms={t:{value:0},tracing:{value:0},amplitude:{value:.5},night:{value:0},storm:{value:0},map:{value:rippleMap()},
+  const uniforms={t:{value:0},tracing:{value:0},amplitude:{value:.5},night:{value:0},storm:{value:0},gale:{value:0},map:{value:rippleMap()},
+    drift:{value:new THREE.Vector2()},breeze:{value:new THREE.Vector2()},
     centers:{value:pens.map(p=>new THREE.Vector2(p.x,p.z))},
     work:{value:pens.map(p=>new THREE.Vector4(Math.cos(p.angle),Math.sin(p.angle),0,0))}};
   const scatter=seaLight(scene,uniforms);
-  let envMap;
+  let envMap,rain;
   const seaFloor=new THREE.Color().setRGB(.55,.76,.84,THREE.SRGBColorSpace);
   const evening=new THREE.Color().setRGB(.077,.1064,.1176,THREE.SRGBColorSpace);
   const forward=new THREE.Vector3();
   const sky=new THREE.Mesh(new THREE.SphereGeometry(810,30,18),new THREE.ShaderMaterial({
     side:THREE.BackSide,depthWrite:false,uniforms,
     vertexShader:`varying vec3 P;void main(){P=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader:`varying vec3 P;uniform float night; void main(){
+    fragmentShader:`varying vec3 P;uniform float night,storm; void main(){
       vec3 p=normalize(P);vec3 sky=mix(vec3(.55,.76,.84),vec3(.08,.38,.59),smoothstep(0.,.86,p.y));
+      sky=mix(sky,mix(vec3(.42,.51,.56),vec3(.12,.19,.28),smoothstep(0.,.55,p.y)),storm);
       gl_FragColor=vec4(sky*(1.-.86*night),1.);
     }`
   }));scene.add(sky);
@@ -236,7 +294,8 @@ export function createWorld(container) {
     update(frame,dt,elapsed,energy){
       uniforms.tracing.value=THREE.MathUtils.damp(uniforms.tracing.value,energy?1:0,7,dt);
       const hour=frame.environment.hour;
-      const night=hour<6||hour>=18?1:0,storm=frame.scenario.weather==='typhoon'||frame.scenario.weather==='rain';
+      const night=hour<6||hour>=18?1:0;
+      const gale=frame.scenario.weather==='typhoon',wet=frame.scenario.weather==='rain',storm=gale||wet;
       const studio=mode==='RECTIFIER'||mode==='EXPLODED'||mode==='DEVICE';
       const underwater=!studio&&camera.position.y<-.1;
       if(lastStudio!==studio){renderer.shadowMap.needsUpdate=true;lastStudio=studio;}
@@ -253,18 +312,30 @@ export function createWorld(container) {
       water.renderOrder=underwater?-3:3;
       water.material.depthWrite=underwater;
       fog.color.set(studio?'#06192b':underwater?(night?'#041e35':'#034e6b'):'#8cbdd0');
-      fog.density=studio?.00254:underwater?.121:.00145;
+      fog.density=studio?.00254:underwater?.121:wet?.00297:gale?.0021:.00145;
+      if(!studio&&!underwater&&storm)fog.color.set(night?'#243547':'#8399a7');
       if(!studio&&!underwater)frame.pens.forEach((u,i)=>{
         const w=uniforms.work.value[i];
         w.z=u.kw.oxygen/10;w.w=Math.sqrt(u.kw.pump/20);
       });
+      if(wet&&!rain)rain=makeRain(scene,uniforms);
+      if(rain){
+        rain.visible=wet&&!studio&&!underwater;
+        if(wet){
+          const direction=THREE.MathUtils.degToRad(frame.environment.windDirection);
+          const wind=uniforms.breeze.value.set(-Math.sin(direction),Math.cos(direction)).multiplyScalar(frame.environment.windSpeed*.82);
+          const drift=uniforms.drift.value.addScaledVector(wind,elapsed-uniforms.t.value);
+          drift.set(drift.x%224,drift.y%224);
+        }
+      }
       uniforms.t.value=elapsed;uniforms.amplitude.value=frame.environment.waveHeight*.34;
+      uniforms.gale.value=gale?1:0;
       uniforms.night.value=night;uniforms.storm.value=storm?1:0;
       sky.position.copy(camera.position);
-      sun.intensity=studio?3.7:night?.85:storm?1.9:3.12;
-      sun.color.set(studio?'#fff6ed':night?'#8db9ff':'#fff2df');
-      ambient.intensity=studio?2.35:night?1.1:1.85;
-      rim.intensity=studio?3.35:night?.85:1.4;
+      sun.intensity=studio?3.7:night?.85:wet?.89:gale?1.68:3.12;
+      sun.color.set(studio?'#fff6ed':night?'#8db9ff':storm?'#cddfee':'#fff2df');
+      ambient.intensity=studio?2.35:night?1.1:wet?1.48:1.85;
+      rim.intensity=studio?3.35:night?.85:wet?1.05:1.4;
       controls.update();
     },
     render(){

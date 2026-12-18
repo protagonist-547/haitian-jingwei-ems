@@ -1,7 +1,7 @@
 /** 海工平台程序化模型：六角网箱阵列、能源舱与八类设备共用一份遥测帧。 */
 import * as THREE from 'three';
-import { signed, unitName, alertUnit } from '../ui/alerts.js';
-import { resourceIdle } from '../sim/devices.js';
+import { cutout, signed, unitName, alertUnit } from '../ui/alerts.js';
+import { resourceIdle, windAt } from '../sim/devices.js';
 import { buildIsland } from './island.js';
 import { buildCages } from './cages.js';
 import { sign, parts } from './structure.js';
@@ -376,7 +376,7 @@ export function createPlatform({ onSelect = () => {} } = {}) {
     cages.forEach((cage,i) => cage.update(units[i],elapsed,dt,camera.position.distanceToSquared(cage.cage.position)<10000,frame.environment.waveHeight,schools[i].mouths));
     const env = frame?.environment || { windSpeed: 8.5, waveHeight: 1.4, wavePeriod: 6.5, tidalVelocity: 1.2 };
     for (const { rotor, index } of rotors) {
-      const localWind = env.windSpeed * (1 + (index ? 1 : -1) * CONFIG.wind.spatialDifference);
+      const localWind = windAt(env.windSpeed,index);
       if (localWind >= CONFIG.wind.cutIn && localWind <= CONFIG.wind.cutOut) rotor.rotation.z += dt * localWind * 0.1;
     }
     const waveData = frame?.devices.find(d => d.id === 'wave');
@@ -405,8 +405,28 @@ export function createPlatform({ onSelect = () => {} } = {}) {
       const idle=resourceIdle(data,frame.environment);
       const label=entry.labelElement;
       const short={wind:'风电',pv:'光伏',tidal:'海流',wave:'波浪'};
-      const title=faultUnit?unitName(faultUnit.id)+' · '+(faultUnit.fault?'隔离':faultUnit.recovering?'恢复观察':'出力波动'):id==='storage'?(power<-.01?'储能放电':power>.01?'储能充电':'储能待机'):short[id]&&data.alarm&&!idle?data.fault&&id==='wave'?'波浪 · '+data.units.filter(u=>!u.fault).length+'/'+data.units.length+' 并网':short[id]+(data.fault?' · 故障隔离':data.recovering?' · 恢复观察':' · 出力波动'):
-        idle?short[id]+' · 待机':DEVICE_META[id]?.name||'整流汇流舱';
+      const stop=cutout(data,frame.environment,faultUnit?.id);
+      const storageState=id==='storage'?(power<-.01?'放电':power>.01?'充电':'待机'):'';
+      let title=DEVICE_META[id]?.name||'整流汇流舱';
+      if(stop)title=(faultUnit?unitName(faultUnit.id):'风电')+' · '+stop;
+      else if(faultUnit)title=unitName(faultUnit.id)+' · '+(faultUnit.fault?'隔离':faultUnit.recovering?'恢复观察':'出力波动');
+      else if(storageState)title='储能'+storageState;
+      else if(idle)title=short[id]+' · 待机';
+      else if(short[id]&&data.alarm){
+        title=short[id]+' · '+(data.fault?'故障隔离':data.recovering?'恢复观察':'出力波动');
+        if(data.fault&&id==='wave')title='波浪 · '+data.units.filter(u=>!u.fault).length+'/'+data.units.length+' 并网';
+      }
+      // 窄屏用与多源汇入栏相同的简称，给塔架及相邻浮签留出空间。
+      const fullTitle=title;
+      if(innerWidth<=670){
+        const subject=faultUnit?unitName(faultUnit.id):short[id];
+        if(subject&&data?.alarm&&!data.fault)title=subject+(stop||(idle?'待机':data.recovering?'观察':'波动'));
+        else if(innerWidth<=480&&!data?.alarm){
+          if(storageState)title=storageState==='待机'?'储能':storageState;
+          else if(idle)title=short[id]+'待机';
+          else title=short[id]||({rectifier:'汇流',loads:'负载',diesel:'柴油机'})[id]||title;
+        }
+      }
       const name=label.querySelector('.device-label-name');
       if(name.textContent!==title)name.textContent=title;
       if(id==='wave')entry.anchor.x=faultUnit?floats[Number(faultUnit.id.split('-')[1])-1].position.x:0;
@@ -414,7 +434,11 @@ export function createPlatform({ onSelect = () => {} } = {}) {
       label.classList.toggle('recovering',!!data?.recovering);
       label.classList.toggle('unpowered',idle);
       label.classList.toggle('isolated',!!data?.fault);
-      entry.labelElement.title = data?.alarm ? `波动告警：${data.alarmReason}` : entry.labelElement.querySelector('.device-label-name').textContent;
+      label.classList.toggle('diesel-idle',id==='diesel'&&!power);
+      const tip=data?.alarm?fullTitle+' · '+data.alarmReason:fullTitle;
+      if(label.title!==tip)label.title=tip;
+      const description=fullTitle+' '+value;
+      if(label.getAttribute('aria-label')!==description)label.setAttribute('aria-label',description);
       for (const s of entry.materials) {
         if (!s.material.emissive || !s.emissive) continue;
         const unit = s.unitId && data?.units?.find(u => u.id === s.unitId);
@@ -425,7 +449,10 @@ export function createPlatform({ onSelect = () => {} } = {}) {
         }
         if (alarm&&!idle) {
           s.material.emissive.set((unit||data).recovering?COLORS.recovering:COLORS.alarm);
-          s.material.emissiveIntensity=(focusId===id?.14:.57)*(.76+.24*Math.sin(elapsed*4.2));
+          // 出力波动保留设备的材质与红色呼吸，故障隔离与保护切机采用更高强度。
+          const protectedUnit=unit?.fault||(stop&&unit?.availableKw===0);
+          const peak=focusId===id?.14:protectedUnit?.65:id==='wind'?.38:.13;
+          s.material.emissiveIntensity=peak*(.66+.34*Math.sin(elapsed*6));
         }
         else { s.material.emissive.copy(s.emissive); if (id !== 'storage' && id !== 'diesel') s.material.emissiveIntensity = s.intensity; }
       }

@@ -3,7 +3,7 @@ import { resourceIdle } from '../sim/devices.js';
 import { icon } from './icons.js';
 import { CONFIG, COLORS } from '../config.js';
 import { pens, branchIds } from '../sim/farm.js';
-import { number as n, signed, usableEnergy, oxygenReading } from './alerts.js';
+import { cutout, number as n, signed, usableEnergy, oxygenReading } from './alerts.js';
 export const names={ feeding:'自动投喂',oxygen:'深水增氧',pump:'循环水泵',cleaning:'网衣清洗',communication:'监控通信',lift:'同步卷扬' };
 /** 单机特写和分路表使用同一套待机、运行和限供判定。 */
 export function branchMode(u,id){
@@ -221,7 +221,8 @@ export function updateFarm(frame,history,view,put,school) {
         row.classList.toggle('recovering',!!device.recovering);
         row.classList.toggle('unpowered',idle);
         const caption=({wind:'风电',pv:'光伏',tidal:'海流',wave:'波浪'})[id];
-        row.querySelector('span').textContent=device.fault?caption+'故障':device.recovering?caption+'观察':idle?caption+'待机':device.alarm?caption+'波动':
+        const stop=cutout(device,frame.environment);
+        row.querySelector('span').textContent=device.fault?caption+'故障':stop?caption+(device.powerKw?'单机切出':'切出'):idle?caption+'待机':device.recovering?caption+'观察':device.alarm?caption+'波动':
           ({wind:'风力发电',pv:'太阳能',tidal:'海流能',wave:'波浪能'})[id];
         row.title=device.alarm?device.alarmReason:idle?'当前资源不足，设备处于待机状态':device.name;
       }

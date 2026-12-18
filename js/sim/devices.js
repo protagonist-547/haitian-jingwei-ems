@@ -27,11 +27,16 @@ export function tidalPower(velocity) {
   return velocity < c.cutIn ? 0 : Math.min(c.unitKw, 0.5 * c.waterDensity * c.areaM2 * c.powerCoefficient * velocity ** 3 / 1000);
 }
 
+/** 机位风速同时驱动风电功率、旋转和强风切出提示。 */
+export function windAt(speed,index){
+  return speed*(1+(index?1:-1)*CONFIG.wind.spatialDifference);
+}
+
 /** 子机与总设备都保留可用出力，后续 EMS 才计算限功率后的实际汇入量。 */
 export function generationDevices(environment, scenario, elapsedSec) {
   const e = environment;
   const definitions = [
-    ['wind', Array.from({ length: CONFIG.wind.count }, (_, i) => ({ powerKw: windPower(e.windSpeed * (1 + (i ? 1 : -1) * CONFIG.wind.spatialDifference)), ratedKw: CONFIG.wind.unitKw }))],
+    ['wind', Array.from({ length: CONFIG.wind.count }, (_, i) => ({ powerKw: windPower(windAt(e.windSpeed,i)), ratedKw: CONFIG.wind.unitKw }))],
     ['pv', [{ powerKw: pvPower(e.irradiance, e.cellTemp), ratedKw: CONFIG.pv.ratedKw }]],
     ['wave', Array.from({ length: CONFIG.wave.count }, (_, i) => ({ powerKw: scenario.weather === 'fault' && i === 0 ? 0 : wavePower(e.waveHeight, e.wavePeriod) * (0.985 + 0.015 * Math.cos(elapsedSec / 12 + i)), ratedKw: CONFIG.wave.unitKw, fault: scenario.weather === 'fault' && i === 0 }))],
     ['tidal', Array.from({ length: CONFIG.tidal.count }, () => ({ powerKw: tidalPower(e.tidalVelocity), ratedKw: CONFIG.tidal.unitKw }))],

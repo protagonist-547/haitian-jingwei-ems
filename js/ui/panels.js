@@ -1,10 +1,10 @@
 /** 四态面板控制：遥测来自统一数据帧；视图切换保留页面骨架并释放旧图表。 */
-import { resourceIdle } from '../sim/devices.js';
+import { resourceIdle, windAt } from '../sim/devices.js';
 import { dashboard, penPanels, updateFarm } from './farm.js';
 import { icon } from './icons.js';
 import { CONFIG, DEVICE_META } from '../config.js';
 import { createCharts } from './charts.js';
-import { unitName, LEVEL_NAMES, escapeHtml, number, signed, chargeReading, usableEnergy, reserveTime, oxygenReading, renderDiesel, updateAlarms, renderLogs } from './alerts.js';
+import { cutout, unitName, LEVEL_NAMES, escapeHtml, number, signed, chargeReading, usableEnergy, reserveTime, oxygenReading, renderDiesel, updateAlarms, renderLogs } from './alerts.js';
 
 const STEPS = [
   { title: '多源输入', text: '风电、光伏、海洋能分路接入。出力为零时该通道停流，储能接在第四端口。' },
@@ -51,9 +51,9 @@ function overviewPanels() {
 }
 
 /** 各设备环境字段使用统一数据源；非发电设备显示运行边界而不是虚构发电特性。 */
-function environmentRows(id) {
+function environmentRows(id,unitId) {
   const definitions = {
-    wind: [['平均风速', 'wind-speed'], ['切入 / 额定 / 切出', 'wind-limits']],
+    wind: [[unitId?'机位风速':'平均风速', 'wind-speed'], ['切入 / 额定 / 切出', 'wind-limits']],
     pv: [['太阳辐照度', 'irradiance'], ['组件温度', 'cell-temp'], ['环境温度', 'ambient-temp'], ['温度系数', 'temperature-coefficient']],
     wave: [['有效波高', 'wave-height'], ['峰值周期', 'wave-period'], ['组内隔离', 'wave-fault'], ['设计捕获效率', 'capture-efficiency']],
     tidal: [['海流速度', 'tidal-speed'], ['转子直径', 'tidal-diameter'], ['切入速度', 'tidal-cut-in'], ['功率系数', 'tidal-cp']],
@@ -81,7 +81,7 @@ function devicePanels(deviceId,unitId) {
     section(deviceId === 'loads' ? '负荷分级与状态' : '子机状态', deviceId === 'loads' ? '通信不可切除' : unitId?field('group-power'):'', '<div id="unit-details"></div>');
   return {
     left: section(unitId?unitName(unitId)+' · 当前':meta.name, navigation(), '<div class="metric-grid">' + metric('实时功率', 'device-power', 'kW') + metric('额定功率', 'device-rated', 'kW') + '</div><div id="device-status" class="stat-row"></div>' + row(deviceId === 'storage' ? '单程充放电效率' : '等效变换效率', 'device-efficiency') + row(deviceId === 'loads' ? '累计用电量' : deviceId === 'storage' ? '累计充放电吞吐量' : '累计送出电量', 'device-energy') + row('有效运行时间', 'device-runtime') + '')
-      + section(storage?'电量与续航':'环境与运行参数', '', environmentRows(deviceId))
+      + section(storage?'电量与续航':'环境与运行参数', '', environmentRows(deviceId,unitId))
       + details,
     right: section((unitId?unitName(unitId)+' · ':storage?'储能':meta.name)+'功率趋势', field('power-window'), chart('power')+legend)
       + section(deviceId === 'storage' || deviceId === 'diesel' ? '运行边界与工作点' : '特性曲线与工作点', comparison, chart('characteristic'))
@@ -289,15 +289,20 @@ export function createPanels({ onSelect, onBack, onStep, onAutoStep, schools } =
         link.lastChild.textContent=signed(storage.powerKw)+' kW';
       }
     }
-    const event=active||low.length||waiting?count+' 项告警':'恢复观察';
-    tension.dataset.level=level==='CRITICAL'||active?'CRITICAL':severe?level:count?'HIGH':level;
+    // 隔离优先。其余项目可能包含低氧与恢复观察，不能全部计为出力波动。
+    const fault=alarms.filter(d=>d.fault).length,others=count-fault;
+    const kind=low.length?'告警':'波动';
+    const event=fault?fault+' 项隔离'+(others?' · 另 '+others+' 项':''):
+      active||low.length||waiting?count+' 项'+kind:'恢复观察';
+    tension.dataset.level=level==='CRITICAL'||fault?'CRITICAL':severe?level:count?'HIGH':level;
     const jump=right.querySelector('#active-jump');
     if(jump)jump.dataset.level=tension.dataset.level;
-    tension.dataset.caption=count?(active||low.length||waiting?count+'告警':'观察'):LEVEL_NAMES[level];
+    tension.dataset.caption=fault?'隔离 '+fault:count?(active||low.length||waiting?kind+' '+count:'观察'):LEVEL_NAMES[level];
     const message=level==='MEDIUM'&&storage.powerKw<-.01?'关注 · 储能放电':supply;
-    tension.dataset.compact=count?tension.dataset.caption+' · '+supply:'● '+message;
+    tension.dataset.compact=count?tension.dataset.caption+' · '+supply:message;
     tension.setAttribute('aria-label','查看全站告警和能源调度，'+(count?event+'，':'')+supply);
-    tension.textContent='● '+(count?event+' · '+supply:message);
+    const summary=fault&&others?fault+' 隔离 +'+others:event;
+    tension.textContent='● '+(count?summary+' · '+supply:message);
     tension.title=[...alarms.map(d=>d.name+' '+(d.fault?'隔离':d.recovering?'恢复观察':'波动')),...low.map(p=>p.id+' 低氧'),supply].join(' · ');
     // 变换两端保留相同的精度，便于对照小功率时的损耗。其余视图沿用总表精度。
     const storageDigits=view.state==='DEVICE'&&view.deviceId==='storage'?2:1;
@@ -319,6 +324,14 @@ export function createPanels({ onSelect, onBack, onStep, onAutoStep, schools } =
       'history-note': hourly.length<3?'秒级采样':hourly.length>=1440?'近 24 小时':'近 '+(hourly.length-1)+' 分钟',
     };
     Object.entries(common).forEach(([key, value]) => put(key, value));
+    // 各页沿用整流舱的电压色带。达到偏差范围的一半后加强读数，越界才标红。
+    const voltage=left.querySelector('[data-field="bus-voltage"],[data-field="v-bus"]');
+    if(voltage){
+      const deviation=Math.abs(bus.voltageV-CONFIG.bus.voltageV),limit=CONFIG.bus.maxVoltageDeviationV;
+      voltage.classList.toggle('isolated',deviation>limit);
+      voltage.classList.toggle('watch-voltage',deviation>limit/2&&deviation<=limit);
+      voltage.title=CONFIG.bus.voltageV+' ± '+limit+' V';
+    }
     if (['OVERVIEW','FARM','DIVE'].includes(view.state)) {
       updateFarm(frame,history,view,put,schools[view.pen||0]);
     } else if (view.state === 'GRID') {
@@ -343,9 +356,9 @@ export function createPanels({ onSelect, onBack, onStep, onAutoStep, schools } =
         put('window-average',(view.deviceId==='storage'?signed(avg,2):number(avg))+' kW');
       }
       Object.entries({
-        'device-power': view.deviceId==='storage'?signed(device.powerKw,storageDigits):number(device.powerKw,unit?2:1), 'device-rated': number(device.ratedKw), 'device-efficiency': unit?.fault?'—':number(device.efficiency * 100) + '%',
-        'device-energy': number(device.energyKwh, 2) + ' kWh', 'device-runtime': number(device.runTimeSec / 3600, 2) + ' 小时',
-        'wind-speed': number(e.windSpeed*(unit&&view.deviceId==='wind'?1+(unit.id==='wind-1'?-1:1)*CONFIG.wind.spatialDifference:1)) + ' m/s', 'wind-limits': CONFIG.wind.cutIn + ' / ' + CONFIG.wind.ratedSpeed + ' / ' + CONFIG.wind.cutOut + ' m/s',
+        'device-power': view.deviceId==='storage'?signed(device.powerKw,storageDigits):number(device.powerKw,unit?2:1), 'device-rated': number(device.ratedKw), 'device-efficiency': !controlled&&device.powerKw===0?'—':number(device.efficiency * 100) + '%',
+        'device-energy': number(device.energyKwh, 2) + ' kWh', 'device-runtime': device.runTimeSec<60?device.runTimeSec+' 秒':device.runTimeSec<3600?number(device.runTimeSec/60)+' 分钟':number(device.runTimeSec/3600,2)+' 小时',
+        'wind-speed': number(unit&&view.deviceId==='wind'?windAt(e.windSpeed,group.units.indexOf(unit)):e.windSpeed) + ' m/s', 'wind-limits': CONFIG.wind.cutIn + ' / ' + CONFIG.wind.ratedSpeed + ' / ' + CONFIG.wind.cutOut + ' m/s',
         irradiance: number(e.irradiance, 0) + ' W/m²', 'cell-temp': number(e.cellTemp) + ' ℃', 'ambient-temp': number(e.ambientTemp) + ' ℃',
         'temperature-coefficient': number(CONFIG.pv.temperatureCoefficient * 100) + '%/℃',
         'wave-height': number(e.waveHeight, 2) + ' m', 'wave-period': number(e.wavePeriod) + ' 秒',
@@ -366,10 +379,13 @@ export function createPanels({ onSelect, onBack, onStep, onAutoStep, schools } =
         ['std60',score.std60Pct>100*CONFIG.ems.stdThreshold],['deviation',score.deviationPct>100*CONFIG.ems.predictionThreshold]]){
         right.querySelector('[data-field="'+name+'"]').parentElement.classList.toggle('over-limit',limit);
       }
-      left.querySelector('[data-field="device-power"]').classList.toggle('isolated',!!device.fault);
       const idle=resourceIdle(group,e);
-      const state=device.fault?'故障隔离':device.recovering?'恢复观察':device.alarm?'出力波动':idle?'资源不足 · 待机':view.deviceId==='diesel'&&!frame.diesel.unit1.running?'备用待机':'运行正常';
-      const level=device.fault?'CRITICAL':device.alarm?'MEDIUM':'NORMAL';
+      const stop=cutout(group,e,view.unitId);
+      const reading=left.querySelector('[data-field="device-power"]');
+      reading.classList.toggle('isolated',!!device.fault);
+      reading.classList.toggle('cutout',!!stop&&device.powerKw===0);
+      const state=device.fault?'故障隔离':stop?stop:device.recovering?'恢复观察':device.alarm?'出力波动':idle?'资源不足 · 待机':view.deviceId==='diesel'&&!frame.diesel.unit1.running?'备用待机':'运行正常';
+      const level=device.fault?'CRITICAL':device.alarm||stop?'MEDIUM':'NORMAL';
       left.querySelector('#device-status').innerHTML='<span>设备状态</span><span class="status-badge" data-level="'+level+'">'+state+'</span>';
       const unitDetails=left.querySelector('#unit-details');
       if(['wave','tidal','wind'].includes(view.deviceId)){
@@ -378,8 +394,9 @@ export function createPanels({ onSelect, onBack, onStep, onAutoStep, schools } =
         group.units.forEach((u,i)=>{
           const button=unitDetails.children[i];
           button.disabled=u.id===view.unitId;
-          button.dataset.state=u.fault?'fault':u.alarm?'alert':'normal';
-          button.children[1].textContent=u.fault?'故障隔离':u.recovering?'恢复观察':u.alarm?'波动':u.powerKw>.01?'供电中':'待机';
+          const cut=cutout(group,e,u.id);
+          button.dataset.state=u.fault?'fault':cut?'cutout':u.alarm?'alert':'normal';
+          button.children[1].textContent=u.fault?'故障隔离':cut?cut:u.recovering?'恢复观察':u.alarm?'波动':u.powerKw>.01?'供电中':'待机';
           button.children[2].textContent=number(u.powerKw,2)+' kW';
         });
       }else if(view.deviceId==='storage'){
@@ -408,10 +425,6 @@ export function createPanels({ onSelect, onBack, onStep, onAutoStep, schools } =
         mppt: devices.pv.fault?'支路隔离':devices.pv.powerKw<=.01?'待机':number(r.mpptEfficiency * 100) + '%', protection: r.protectionClosed ? '正常闭合' : '故障支路隔离', heartbeat: number(r.heartbeatMs, 0) + ' ms',
         'balance-check': '原值平衡误差 ' + number(bus.balanceErrorPct, 4) + '%' + (bus.balanceErrorPct < 1 ? '' : ' · 异常'),
       }).forEach(([key, value]) => put(key, value));
-      const deviation=Math.abs(bus.voltageV-CONFIG.bus.voltageV);
-      const value=left.querySelector('[data-field="bus-voltage"]');
-      value.classList.toggle('isolated',deviation>CONFIG.bus.maxVoltageDeviationV);
-      value.classList.toggle('watch-voltage',deviation>CONFIG.bus.maxVoltageDeviationV/2&&deviation<=CONFIG.bus.maxVoltageDeviationV);
       for(const [name,temp] of [['module-temp',r.temperatureC],['base-temp',r.baseTemperatureC]]){
         right.querySelector('[data-field="'+name+'"]').title='相对环境温升 '+number(temp-e.ambientTemp,2)+' ℃';
       }

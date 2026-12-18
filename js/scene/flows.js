@@ -8,6 +8,8 @@ export function createFlows(devices) {
   const group = new THREE.Group(); group.name = '多源功率流';
   const branches = [], dummy = new THREE.Object3D();
   const discharging=new THREE.Color('#ffae42');
+  const dark=new THREE.Color('#053045'),idleColor=new THREE.Color('#92adbd'),white=new THREE.Color(0xffffff);
+  const alertColor=new THREE.Color(COLORS.alarm),observing=new THREE.Color(COLORS.recovering);
   const hub = devices.get('rectifier').flowAnchor.clone();
   const vec=(x,y,z)=>new THREE.Vector3(x,y,z);
   // 两风机共用汇入口，波浪线沿前笼外缘走线，分笼线路接各自桥架。
@@ -28,7 +30,7 @@ export function createFlows(devices) {
     const color = new THREE.Color(supply?'#7cffe0':COLORS[id]);
     const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .45, depthWrite: false, depthTest:false,toneMapped:false });
     const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 48, supply?.24:.192, 7, false), material); tube.renderOrder = 6;
-    const jacket = new THREE.Mesh(new THREE.TubeGeometry(curve,48,supply?.415:.36,7,false),new THREE.MeshBasicMaterial({color:'#053045',depthTest:false,transparent:true,opacity:.78,depthWrite:false}));
+    const jacket = new THREE.Mesh(new THREE.TubeGeometry(curve,48,supply?.415:.36,7,false),new THREE.MeshBasicMaterial({color:dark,depthTest:false,transparent:true,opacity:.78,depthWrite:false}));
     jacket.renderOrder=5;group.add(jacket);
     const points = new THREE.InstancedMesh(new THREE.SphereGeometry(.314, 8, 6), new THREE.MeshBasicMaterial({ color, transparent:true,depthTest:false,depthWrite:false,toneMapped:false }), 16);
     points.instanceMatrix.setUsage(THREE.DynamicDrawUsage); points.frustumCulled = false; points.renderOrder = 7;
@@ -37,6 +39,7 @@ export function createFlows(devices) {
   return { group, branches,
     update(frame, dt, elapsed) {
       if (!frame) return;
+      const pulse=Math.abs(Math.sin(elapsed*6));
       for (const branch of branches) {
         const device = frame.devices.find(d => d.id === branch.id);
         const pen=branch.index-8;
@@ -47,11 +50,17 @@ export function createFlows(devices) {
         branch.powerKw = power; branch.direction = power < 0 ? -1 : 1;
         branch.count = ratio > 0 ? Math.max(1, Math.ceil(10 * ratio)) : 0;
         branch.phase = (branch.phase + dt * (.13 + ratio * .44) * branch.direction + 1) % 1;
-        const alarm = device?.alarm; const color = resourceIdle(device,frame.environment)?new THREE.Color('#92adbd'):alarm?new THREE.Color(device.recovering?COLORS.recovering:COLORS.alarm):
+        const idle=resourceIdle(device,frame.environment),alarm=device.alarm&&!idle;
+        const color=idle?idleColor:alarm?(device.recovering?observing:alertColor):
           branch.id==='storage'&&power<-.01?discharging:branch.color;
-        branch.tube.material.color.copy(color); branch.points.material.color.copy(color).lerp(new THREE.Color(0xffffff),.75);
-        branch.tube.material.opacity = ratio > 0 ? (alarm ? .35 + .4 * Math.abs(Math.sin(elapsed * 6)) : .82 + ratio * .16) : .055;
-        branch.jacket.material.opacity=ratio>0?.84:.14;
+        // 功率决定亮芯和流动粒子。保护切出后仍以外套脉冲示警，正常静风则保留暗线。
+        const stopped=alarm&&ratio===0;
+        branch.jacket.material.color.copy(stopped?color:dark);
+        branch.jacket.material.opacity=stopped?.12+.33*pulse:ratio>0?.84:.14;
+        branch.tube.material.color.copy(color);
+        branch.tube.material.opacity=ratio>0?(alarm?.32+.36*pulse:.82+ratio*.16):.055;
+        branch.points.material.color.copy(color).lerp(white,alarm?0:.75);
+        branch.points.material.opacity=alarm?.8+.2*pulse:1;
         branch.points.count = branch.count;
         if (!group.visible||!branch.count) continue;
         for (let i = 0; i < branch.count; i++) {
