@@ -15,6 +15,7 @@ const paths={
   fish:'M2 12Q9 2 18 10l4-4-1 6 1 6-4-4Q9 22 2 12zM7 11h.5M11 8l-1-3 5 3M10 9q-2 3 0 6',
   pulse:'M2 13h5l3-9 4 16 3-10 2 3h3',
   expand:'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6',
+  collapse:'M3 9h6V3m6 0v6h6m0 6h-6v6M9 21v-6H3',
   top:'M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5',
   back:'M20 12H4m7-7-7 7 7 7',
   target:'M12 2v4m0 12v4M2 12h4m12 0h4M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
@@ -30,6 +31,7 @@ const paths={
   clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2',
   tidal:'M12 12a3 3 0 0 1 0-6c4 0 6 6 1 8S3 14 3 9M11 12c1 5 9 6 10-1M12 15q-4 1-4 5',
   camera:'M2 6h13v12H2zM15 10l6-3v10l-6-3',
+  repeat:'M17 2l4 4-4 4M3 11v-1a4 4 0 014-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 01-4 4H3',
   chevron:'M9 6l6 6-6 6',
 };
 export function icon(key){

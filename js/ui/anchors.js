@@ -1,7 +1,7 @@
 /** 三维标注排版。引线保留真实投影，文字始终按可用屏宽排版，避免旋转后藏到侧栏。 */
 import * as THREE from 'three';
 import { names } from './farm.js';
-import { signed } from './alerts.js';
+import { signed, oxygenReading } from './alerts.js';
 import { CONFIG } from '../config.js';
 import { pens } from '../sim/farm.js';
 
@@ -50,7 +50,7 @@ export function createAnnotations(platform,rectifier,camera) {
         const width=part.labelElement.offsetWidth||(slim?30:122);
         const x=outer-side*width/2;
         const pitch=(bottom-top)/(ids.length-1),margin=Math.max(0,pitch-36);
-        const shift=id===10?-Math.min(48,(bottom-top)*.076,margin):id===9?Math.min(30,(bottom-top)*.045,margin):0;
+        const shift=id===10?-Math.min(48,(bottom-top)*.076,margin):id===9?-Math.min(21,(bottom-top)*.031,margin):id===12?-Math.min(96,(bottom-top)*.153,margin):0;
         const y=top+pitch*row+shift;
         screenToLocal(part.label.position,x,y,position.z,camera,part.label.parent);
         const elbow=screenToLocal(position,outer-side*(width+Math.min(20,inset)),y,position.z,camera,part.label.parent);
@@ -71,7 +71,7 @@ export function createAnnotations(platform,rectifier,camera) {
         }else if(id===9||id===12){
           position.copy(anchor).applyMatrix4(part.pin.parent.matrixWorld).project(camera);
           const offset=Math.max(7,Math.min(bounds.width*.018,innerHeight*.018));
-          screenToLocal(position,xPx(position.x)+(id===12?21:0),yPx(position.y)+offset,position.z,camera,part.label.parent);
+          screenToLocal(position,xPx(position.x)+(id===12?38:0),yPx(position.y)+(id===12?-.1:1)*offset,position.z,camera,part.label.parent);
         }
         coords.setXYZ(1,position.x,position.y,position.z);
         coords.setXYZ(3,end.x,end.y,end.z);
@@ -145,8 +145,8 @@ export function createAnnotations(platform,rectifier,camera) {
       if(visible(p))draw(loadLine,lead(ox,oy)+' V'+(oy+34)+mark(p));
     }
   }
-  // 在三维锚点外绕开文字和标题。普通视图只显示能源舱与异常源。
-  function layout(view,energy,frame){
+  // 在三维锚点外绕开文字和标题。普通视图只显示用户指向的能源舱与异常源。
+  function layout(view,energy,frame,topView){
     const state=view.state,home=state==='OVERVIEW';
     const full=energy&&(home||state==='GRID');
     const bounds=stage.getBoundingClientRect();
@@ -171,8 +171,8 @@ export function createAnnotations(platform,rectifier,camera) {
     for(const [id,d] of platform.devices) {
       const leader=links.get(id);
       const alarm=d.labelElement.classList.contains('alarm');
-      d.label.visible=false;leader.style.display='none';
-      if(view.busy||!(full||home&&(alarm||id==='rectifier')))continue;
+      d.label.visible=false;
+      if(view.busy||!(full||home&&d.previewUntil>performance.now()||(home||state==='GRID')&&alarm))continue;
       position.copy(d.anchor).project(camera);
       if(Math.abs(position.z)>1)continue;
       const x=xPx(position.x),y=yPx(position.y);
@@ -185,44 +185,48 @@ export function createAnnotations(platform,rectifier,camera) {
       if(!small&&!widePhone&&id==='loads'){tx=mid+Math.min(121,bounds.width*.143);ty=top+5;}
       if(!small&&!widePhone&&full&&id==='rectifier'){tx=mid-Math.min(94,bounds.width*.095);ty=top+37;}
       if(!full&&id==='rectifier'){
-        tx=clamp(x,bounds.left+w,bounds.right-w);
-        ty=clamp(y-innerHeight*.196,top,bottom);
+        tx=clamp(x-innerHeight*.097,bounds.left+w,bounds.right-w);
+        ty=clamp(y-innerHeight*.202,top,bottom);
       }
       if(boxes.some(b=>Math.abs(b.x-tx)<b.w+w&&Math.abs(b.y-ty)<(small?30:37)))continue;
       boxes.push({x:tx,y:ty,w});
       screenToLocal(d.label.position,tx,ty,position.z,camera,d.label.parent);
       d.label.visible=true;
-      const dx=u===.5||!full&&id==='rectifier'?tx:tx+(u===0?1:-1)*(w+14);
+      const dx=u===.5||!full&&(id==='rectifier'||small&&id==='wave')?tx:tx+(u===0?1:-1)*(w+14);
       const dogleg=small&&id==='loads'?' H'+(mid-bounds.width*.14)+' V'+(y+Math.min(72,bounds.width*.075)):'';
-      leader.setAttribute('d','M'+tx+','+ty+' L'+dx+','+ty+dogleg+' L'+x+','+y+' m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0');
-      leader.style.display='';
+      const trace='M'+tx+','+ty+' L'+dx+','+ty+dogleg+' L'+x+','+y+' m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0';
+      if(leader.getAttribute('d')!==trace)leader.setAttribute('d',trace);
     }
-    // 普通总览只在网衣移动期间显示作业标记，能流图显示全部实供。
+    // 完成锚点测量后再统一调整显示状态，避免多路告警反复触发布局。
+    for(const [id,d] of platform.devices)links.get(id).style.display=d.label.visible?'':'none';
+    // 斜视保持甲板干净，俯视点名各笼，展开能流再显示每笼实供。
+    const plan=home&&topView&&!full;
     markers.forEach((button,i)=>{
-      button.hidden=true;
       const data=frame.pens[i];
-      const low=home&&!full&&data.oxygen<CONFIG.farm.oxygenTarget;
+      const low=(home||state==='GRID')&&!full&&data.oxygen<CONFIG.farm.oxygenTarget;
       const moving=home&&!full&&!low&&data.kw.lift>.01&&data.motion!==0;
       button.classList.toggle('hypoxia',low);
       const preview=home&&!full&&button.classList.contains('preview');
       button.classList.toggle('moving',moving);
-      if(!(low||moving||preview||full)||view.busy)return;
+      if(!(low||moving||preview||full||plan)||view.busy){button.hidden=true;return;}
       const p=pens[i];
       position.set(p.x,1.6,p.z).project(camera);
       let x=xPx(position.x),y=yPx(position.y);
-      const compact=bounds.width<670||widePhone||low&&bounds.width<920,w=(low||moving)?(compact?39:72):compact?21:46;
-      if(Math.abs(position.z)>1||x<bounds.left+w||x>bounds.right-w||y<top||y>bottom+20)return;
+      const compact=bounds.width<670||widePhone||low&&bounds.width<920||plan&&!low&&!moving,w=(low||moving)?(compact?43:77):compact?21:46;
+      if(Math.abs(position.z)>1||x<bounds.left+w||x>bounds.right-w||y<top||y>bottom+20){button.hidden=true;return;}
       // 优先落在网箱中心，若与侧标交叠，在网箱内小幅挪动。空间不足时保留可点击笼号。
       const gap=compact?26:32;
       const offset=[0,12,-12,22,-22,32,-32].find(dy=>y+dy>=top&&y+dy<=bottom+20&&
         !boxes.some(b=>Math.abs(b.x-x)<b.w+w&&Math.abs(b.y-y-dy)<gap));
-      if(offset===undefined)return;
+      if(offset===undefined){button.hidden=true;return;}
       y+=offset;boxes.push({x,y,w});
       const power=data.total.toFixed(1)+' kW';
       const motion=data.motion<0?'提网':'下放';
-      const text=low?p.id+' 低氧'+(compact?'':'  '+data.oxygen.toFixed(2)+' mg/L'):moving?p.id+' '+motion+(compact?'':'  '+data.depth.toFixed(1)+' m'):compact?p.id:p.id+'  '+power;
-      button.setAttribute('aria-label',low?p.id+' 溶氧低于 '+CONFIG.farm.oxygenTarget+' mg/L，查看增氧系统':moving?p.id+' 正在'+motion+'，查看卷扬设备':p.id+' 号网箱实供 '+power+'，查看配电');
-      button.title=low?'溶氧 '+data.oxygen.toFixed(3)+' mg/L · 阈值 '+CONFIG.farm.oxygenTarget+' mg/L':moving?motion+' · 卷扬 '+data.kw.lift.toFixed(1)+' kW':p.id+' · '+power;
+      const text=low?p.id+' 低氧'+(compact?'':'  '+oxygenReading(data.oxygen)+' mg/L'):moving?p.id+' '+motion+(compact?'':'  '+data.depth.toFixed(1)+' m'):compact?p.id:p.id+'  '+power;
+      const alt=low?p.id+' 溶氧低于 '+CONFIG.farm.oxygenTarget+' mg/L，查看增氧系统':moving?p.id+' 正在'+motion+'，查看卷扬设备':p.id+' 号网箱实供 '+power+'，查看配电';
+      if(button.getAttribute('aria-label')!==alt)button.setAttribute('aria-label',alt);
+      const tip=low?'溶氧 '+data.oxygen.toFixed(3)+' mg/L · 阈值 '+CONFIG.farm.oxygenTarget+' mg/L':moving?motion+' · 卷扬 '+data.kw.lift.toFixed(1)+' kW':p.id+' · '+power;
+      if(button.title!==tip)button.title=tip;
       if(button.textContent!==text)button.textContent=text;
       button.style.transform='translate(-50%,-50%) translate('+x+'px,'+y+'px)';
       button.hidden=false;

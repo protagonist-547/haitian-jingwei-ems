@@ -3,8 +3,16 @@ import { resourceIdle } from '../sim/devices.js';
 import { icon } from './icons.js';
 import { CONFIG, COLORS } from '../config.js';
 import { pens, branchIds } from '../sim/farm.js';
-import { number as n, signed } from './alerts.js';
+import { number as n, signed, usableEnergy, oxygenReading } from './alerts.js';
 export const names={ feeding:'自动投喂',oxygen:'深水增氧',pump:'循环水泵',cleaning:'网衣清洗',communication:'监控通信',lift:'同步卷扬' };
+/** 单机特写和分路表使用同一套待机、运行和限供判定。 */
+export function branchMode(u,id){
+  const active=u.kw[id]>.01;
+  return u.kw[id]+.01<u.request[id]?active?'限功率':'失供':!active?'待机':({
+    feeding:u.activeFeed?'投喂':'待机',lift:u.motion===0?'到位':u.motion<0?'提网':'下放',communication:'在线',pump:u.pumpEco?'节能':'运行',oxygen:u.boost?'强化':'运行'
+  }[id]||'运行');
+}
+
 const keys=['wind','pv','wave','tidal'];
 const icons=['wind','sun','waves','tidal'];
 const f=key=>'<strong data-field="'+key+'">—</strong>';
@@ -61,7 +69,7 @@ export function penPanels(dive) {
     right:section('drop','水质与环境',f('water-state'),
         '<div class="readouts water-values">'+readout('溶解氧','do','mg/L')+readout('水温','temp','°C')+readout('盐度','salinity','PSU')+readout('酸碱度','ph','pH')+'</div>'+
         '<div class="oxygen-history"><div><span data-field="oxygen-span"></span>'+f('oxygen-delta')+'</div><svg viewBox="0 0 300 32" preserveAspectRatio="none" role="img" aria-label="本笼溶氧变化"><path/><circle r="2.4"/></svg></div>'+
-        stat('笼内流速','current')+stat('水下能见度','visibility'))+
+        '<div class="water-pair">'+stat('笼内流速','current')+stat('水下能见度','visibility')+'</div>')+
       operations+
       section('fish','鱼群分布',f('fish-n')+
         '<div class="projection"><button data-project="side" aria-pressed="true">水深</button><button data-project="top" aria-pressed="false">俯视</button></div>',
@@ -105,7 +113,7 @@ function oxygenTrend(history,i,put){
   const dy=values.at(-1)-values[0];
   const end=history.at(-1).simTimeSec,seconds=end-history[0].simTimeSec;
   const stride=Math.max(1,Math.ceil(len/300));
-  put('oxygen-span',seconds?'溶氧 · 近 '+(seconds>=599?'10 分钟':seconds>=120?n(seconds/60)+' 分钟':seconds+' s'):'溶氧 · 采样中');
+  put('oxygen-span',seconds?'溶氧变化 · 近 '+(seconds>=599?'10 分钟':seconds>=120?n(seconds/60)+' 分钟':seconds+' s'):'溶氧变化 · 采样中');
   const last=29-26*(.5+(values.at(-1)-center)/span);
   let path='';
   for(let j=0;j<len;j++){
@@ -193,10 +201,10 @@ export function updateFarm(frame,history,view,put,school) {
   const data=Object.fromEntries(devices.map(d=>[d.id,d]));
   const u=units[view.pen||0],home=view.state==='OVERVIEW';
   const value=k=>home?units.reduce((s,p)=>s+p[k],0)/units.length:u[k];
-  put('do',n(value('oxygen'),2));put('temp',n(value('temp')));put('ph',n(value('ph'),2));put('salinity',n(value('salinity')));
+  put('do',oxygenReading(value('oxygen')));put('temp',n(value('temp')));put('ph',n(value('ph'),2));put('salinity',n(value('salinity')));
   put('v-bus',n(bus.voltageV)+' V');put('signed-storage',signed(storage.powerKw)+' kW');
   put('conversion-total',n(bus.conversionLossKw)+' kW');
-  put('energy-usable',n(storage.availableKwh,0)+' kWh');
+  put('energy-usable',usableEnergy(storage.availableKwh,0));
   updateTrend(history);
   if(home){
     document.querySelector('.battery-card').dataset.mode=storage.mode;
@@ -213,16 +221,19 @@ export function updateFarm(frame,history,view,put,school) {
         row.classList.toggle('recovering',!!device.recovering);
         row.classList.toggle('unpowered',idle);
         const caption=({wind:'风电',pv:'光伏',tidal:'海流',wave:'波浪'})[id];
-        row.querySelector('span').textContent=device.fault?caption+'故障':device.recovering?caption+'观察':device.alarm?caption+'波动':idle?caption+'待机':
+        row.querySelector('span').textContent=device.fault?caption+'故障':device.recovering?caption+'观察':idle?caption+'待机':device.alarm?caption+'波动':
           ({wind:'风力发电',pv:'太阳能',tidal:'海流能',wave:'波浪能'})[id];
         row.title=device.alarm?device.alarmReason:idle?'当前资源不足，设备处于待机状态':device.name;
       }
     }
     put('diesel-kw',data.diesel.powerKw>0?n(data.diesel.powerKw)+' kW':'待机');
     units.forEach((unit,i)=>{
-      document.querySelector('.pen-table [data-open-pen="'+i+'"]').classList.toggle('low',unit.oxygen<CONFIG.farm.oxygenTarget);
-      put('depth-'+i,n(unit.depth));put('do-'+i,n(unit.oxygen,2));put('kw-'+i,n(unit.total));});
+      const row=document.querySelector('.pen-table [data-open-pen="'+i+'"]');
+      row.classList.toggle('low',unit.oxygen<CONFIG.farm.oxygenTarget);
+      row.classList.toggle('hoisting',!!unit.motion&&unit.kw.lift>.01);
+      put('depth-'+i,n(unit.depth));put('do-'+i,oxygenReading(unit.oxygen));put('kw-'+i,n(unit.total));});
     for(const l of frame.loads)put('load-'+l.id,n(l.powerKw)+' kW');
+    document.querySelector('.ops-summary [data-job=lift]').classList.toggle('hoisting',units.some(u=>u.motion&&u.kw.lift>.01));
     const cages=units.reduce((sum,unit)=>sum+unit.total,0);
     put('farming-total',n(cages)+' kW');
     put('shared-total',n(Math.max(0,bus.totalLoadKw-cages))+' kW');
@@ -239,15 +250,21 @@ export function updateFarm(frame,history,view,put,school) {
   schoolMap(fish,u);
   const near=fish.filter(f=>Math.hypot(f.x,f.y+1.93,f.z+2.6)<5).length;
   put('food-school',near+' 尾 · '+n(100*near/fish.length,0)+'%');
+  // 竖屏操作时保留设备功率、累计量与摄食区响应。复用侧栏的同一物理帧与计数。
+  const meter=document.querySelector('#feed-meter');
+  if(meter){
+    meter.hidden=!u.activeFeed&&!u.feedKg&&!u.feeding;
+    if(!meter.hidden){
+      const status=u.activeFeed?'投喂':u.feeding?'限供':'待机';
+      meter.textContent=status+' '+n(u.kw.feeding,2)+' kW　累计 '+n(u.feedKg,2)+' kg　饵区 '+near+'/'+fish.length+' 尾';
+    }
+  }
   document.querySelector('[data-field="food-school"]').classList.toggle('feeding',u.activeFeed);
   put('zone-caption',u.activeFeed?'饵点 5 m 内':'投喂区 5 m 内 · 停喂');
   put('fish-n',fish.length+' 尾');put('fish-speed',n(fish.reduce((s,f)=>s+Math.hypot(f.vx,f.vy,f.vz),0)/fish.length,2)+' m/s');
   put('fish-depth',n(fish.reduce((s,f)=>s-f.y,0)/fish.length,2)+' m');
   for(const id of branchIds){
-    const active=u.kw[id]>.01;
-    const mode=u.kw[id]+.01<u.request[id]?active?'限功率':'失供':!active?'待机':({
-      feeding:u.activeFeed?'投喂':'待机',lift:u.motion===0?'到位':u.motion<0?'提网':'下放',communication:'在线',pump:u.pumpEco?'节能':'运行',oxygen:u.boost?'强化':'运行'
-    }[id]||'运行');
+    const mode=branchMode(u,id);
     const branch=document.querySelector('.branch-table [data-job="'+id+'"]');
     branch.style.setProperty('--share',(u.total>0?100*u.kw[id]/u.total:0)+'%');
     branch.dataset.state=mode==='失供'||mode==='限功率'?'limited':mode==='待机'?'idle':'active';
@@ -268,12 +285,15 @@ export function updateFarm(frame,history,view,put,school) {
     if(id==='pump'){b.textContent=u.pumpEco?'恢复泵速':'切换节能';b.setAttribute('aria-pressed',String(active));}
     if( id==='feed'||id==='boost'||id==='clean'){
       const label=b.querySelector('span')||b;
-      label.textContent=({feed:u.feeding?'停止投喂':'开始投喂',boost:u.boost?'常规增氧':'强化增氧',clean:u.cleaning?'停止清网':'开始清网'})[id];
+      label.textContent=({feed:u.feeding?'停止投喂':'开始投喂',boost:u.boost?'恢复常规':b.closest('#center-actions')?'开启强化增氧':'强化增氧',clean:u.cleaning?'停止清网':'开始清网'})[id];
       b.setAttribute('aria-pressed',String(active));
     }
   }
   const manual=u.feed!==null||u.clean!==null||u.boost||u.motion||u.pumpEco;
   const reset=document.querySelector('.operations-card [data-work="auto"]');
+  const heading=reset.closest('.section-heading').querySelector('h2');
+  const jobMode=manual?'手动作业':'作业控制';
+  if(heading.lastChild.textContent!==jobMode)heading.lastChild.textContent=jobMode;
   reset.disabled=!manual;
   reset.querySelector('span').textContent=manual?'恢复自动':'自动运行';
   reset.title=manual?'恢复本笼的定时作业并停止卷扬':'当前按时段运行';

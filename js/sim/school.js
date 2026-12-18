@@ -11,16 +11,16 @@ const normal=Array.from({length:6},(_,i)=>[Math.cos((i+.5)*Math.PI/3),Math.sin((
 // 先用外接球筛掉远邻，再求两条有限轴线的最近点，沿接触法线按质量分配修正量。
 function resolveContact(a,b) {
   const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,span=a.size+b.size;
-  if(dx*dx+dy*dy+dz*dz>.262*span*span)return;
+  if(dx*dx+dy*dy+dz*dz>.303*span*span)return;
   const dot=a.nx*b.nx+a.ny*b.ny+a.nz*b.nz;
   const av=dx*a.nx+dy*a.ny+dz*a.nz;
   const bv=dx*b.nx+dy*b.ny+dz*b.nz;
-  const lo=-.29,hi=.36;
+  const lo=-.31,hi=.386;
   let u=clamp((av-bv*dot)/Math.max(1e-6,1-dot*dot),lo*a.size,hi*a.size);
   const v=clamp(u*dot-bv,lo*b.size,hi*b.size);
   u=clamp(av+v*dot,lo*a.size,hi*a.size);
   const x=dx+v*b.nx-u*a.nx,y=dy+v*b.ny-u*a.ny,z=dz+v*b.nz-u*a.nz;
-  const radius=.148*span,d2=x*x+y*y+z*z;
+  const radius=.157*span,d2=x*x+y*y+z*z;
   if(d2>=radius*radius)return;
   const d=Math.sqrt(d2),nx=d>1e-7?x/d:1,ny=d>1e-7?y/d:0,nz=d>1e-7?z/d:0;
   const aw=b.mass/(a.mass+b.mass),bw=1-aw;
@@ -113,7 +113,7 @@ export class School {
         const b=fish[j],dx=b.x-f.x,dy=b.y-f.y,dz=b.z-f.z,d2=dx*dx+dy*dy+dz*dz;
         if(d2>18)continue;
         if(d2<2.44){
-          const repel=Math.max(0,.47*(f.size+b.size)**2-d2)*2.4/(d2+.035);
+          const repel=Math.max(0,.49*(f.size+b.size)**2-d2)*2.52/(d2+.035);
           sx-=repel*dx;sy-=repel*dy;sz-=repel*dz;
         }
         n++;
@@ -171,6 +171,8 @@ export class School {
         if(gap<2.6){ax-=x*(2.6-gap)*1.45;az-=z*(2.6-gap)*1.45;}
       }
       ay+=Math.max(0,1.82-u.depth-f.y)*2.7-Math.max(0,f.y+1.23)*2.9;
+      // 鱼群高速争饵时提高纵向阻尼，避免绕饵点突然抬头或向下扎入鱼群。
+      if(feed)ay-=.32*clamp((speed-1.15)/.92,0,1)*f.vy;
       const gain=Math.min(1,3.8/Math.max(.01,Math.hypot(ax,ay,az)));
       f.ax=ax*gain;f.ay=ay*gain;f.az=az*gain;
       f.bank+=(clamp((f.vx*az-f.vz*ax)/speed,-1,1)*.31-f.bank)*dt*4.7;
@@ -182,6 +184,21 @@ export class School {
       f.x+=dt*f.vx;f.y+=dt*f.vy;f.z+=dt*f.vz;
       const length=Math.max(.0001,Math.hypot(f.vx,f.vy,f.vz));
       f.nx=f.vx/length;f.ny=f.vy/length;f.nz=f.vz/length;
+    }
+    for(let i=1;i<fish.length;i++)for(let j=0;j<i;j++)resolveContact(fish[i],fish[j]);
+    // 快速转向时，速度方向和鱼体朝向存在相位差。再用可见姿态的脊柱做一次接触修正，
+    // 避免两尾鱼中心已经错开而吻部和躯干仍相交，随后统一约束网衣和硬件。
+    for(const f of fish){
+      constrainSpeed(f);
+      // 接触冲量立即改变速度，姿态则以有限角速度跟随。水平角取最短转向，避免跨过正负 π 时翻身。
+      const horizontal=Math.hypot(f.vx,f.vz);
+      const turn=-Math.atan2(f.vz,f.vx)-f.yaw;
+      const delta=(turn+Math.PI*3)%(Math.PI*2)-Math.PI;
+      f.yaw+=clamp(delta*.36,-dt*3.1,dt*3.1);
+      if(Math.abs(f.yaw)>Math.PI)f.yaw-=Math.sign(f.yaw)*2*Math.PI;
+      f.pitch+=clamp((Math.atan2(f.vy,horizontal)-f.pitch)*.165,-dt*.98,dt*.98);
+      const forward=Math.cos(f.pitch);
+      f.nx=forward*Math.cos(f.yaw);f.ny=Math.sin(f.pitch);f.nz=-forward*Math.sin(f.yaw);
     }
     for(let i=1;i<fish.length;i++)for(let j=0;j<i;j++)resolveContact(fish[i],fish[j]);
     for(const f of fish){
@@ -196,13 +213,6 @@ export class School {
         }
       }
       constrainSpeed(f);
-      // 接触冲量立即改变速度，姿态则以有限角速度跟随。水平角取最短转向，避免跨过正负 π 时翻身。
-      const horizontal=Math.hypot(f.vx,f.vz);
-      const turn=-Math.atan2(f.vz,f.vx)-f.yaw;
-      const delta=(turn+Math.PI*3)%(Math.PI*2)-Math.PI;
-      f.yaw+=clamp(delta*.36,-dt*3.1,dt*3.1);
-      if(Math.abs(f.yaw)>Math.PI)f.yaw-=Math.sign(f.yaw)*2*Math.PI;
-      f.pitch+=clamp((Math.atan2(f.vy,horizontal)-f.pitch)*.21,-dt*1.2,dt*1.2);
     }
   }
 }

@@ -10,16 +10,16 @@ const PARTS = [
   ['控制与通信单元', '采集四类能源端口状态并执行本地能源管理指令。', [1.2, 3.9, -0.5], [3.25, 2.65, -1.2]],
   ['保护模块', '直流断路、熔断与故障端口隔离结构示意。', [2.1, 2.5, 0.5], [3.3, 2.6, 0.6]],
   ['多端口功率变换模块', '三组功率模块完成整流、直流变换与光伏最大功率点跟踪。', [-0.6, 3.4, -0.8], [-1.2, 2.5, -0.65]],
-  ['直流母线汇流板', '铜排汇集各源功率，连接储能双向通道与负载输出。', [0, 1.6, 0], [0, 2.2, 1.4]],
+  ['直流母线汇流板', '铜排汇集各源功率，连接储能双向通道与负载输出。', [0, 1.92, 0], [0, 2.2, 1.4]],
   ['主机机箱', '承托各模块，含右侧 750 V 直流负载出线法兰。壳体尺寸按展示比例建模。', [0, 0, 0], [4.9, 3.05, -2.46]],
   ['安装提手', '左右两侧工业提手，拆解时沿各自外侧展开。', [0, 0, 0], [-8.18, 1.03, 1.18]],
-  ['风电接口模块', '风电输入经前端接口进入整流与功率变换模块。', [0, .27, 1.28], [-4.32, 1.68, 4.17]],
-  ['光伏接口模块', '光伏输入通过独立通道接入直流变换与跟踪控制。', [0, .27, 1.28], [-1.8, .39, 4.26]],
-  ['波浪/海流能接口模块', '海洋能共用端口为本演示接线假设，原型图标注为波浪能接口。', [0, .27, 1.28], [1.73, 2.36, 3.72]],
-  ['储能接口模块', '连接磷酸铁锂储能双向通道；正功率充电、负功率放电。', [0, .27, 1.28], [4.34, 1.25, 4.11]],
-  ['防水航空插头', '四路主插头沿轴拔出，两个辅助接头固定在机箱上。', [0, .27, 5.69], [3.6, 0.9, 4.78]],
-  ['散热底板', '铝制底板及密集鳍片将功率模块热量传导至外部冷端。', [0, -3.38, 0], [-5.12, -0.42, 2.69]],
-  ['底座支架', '槽钢支架与安装螺栓，用于设备固定及减振支承。', [0, -4.64, 0], [-4.1, -1, 3.68]],
+  ['风电接口模块', '风电输入经前端接口进入整流与功率变换模块。', [0, .27, 1.93], [-4.32, 1.68, 4.17]],
+  ['光伏接口模块', '光伏输入通过独立通道接入直流变换与跟踪控制。', [0, .27, 1.93], [-1.8, .39, 4.26]],
+  ['波浪/海流能接口模块', '海洋能共用端口为本演示接线假设，原型图标注为波浪能接口。', [0, .27, 1.93], [1.73, 2.36, 3.72]],
+  ['储能接口模块', '连接磷酸铁锂储能双向通道；正功率充电、负功率放电。', [0, .27, 1.93], [4.34, 1.25, 4.11]],
+  ['防水航空插头', '四路主插头沿轴拔出，两个辅助接头固定在机箱上。', [0, .27, 5.93], [3.6, 0.9, 4.78]],
+  ['散热底板', '铝制底板及密集鳍片将功率模块热量传导至外部冷端。', [0, -5.16, -1.88], [-5.12, -0.42, 2.69]],
+  ['底座支架', '槽钢支架与安装螺栓，用于设备固定及减振支承。', [0, -6.86, -1.88], [-4.1, -1, 3.68]],
 ];
 
 /** 航拍距离的同尺寸外壳。仅保留能看清的外部构件，近看或拆解时换回完整的十四部件。 */
@@ -210,11 +210,13 @@ export function createRectifier({ onSelect = () => {}, onHover = () => {} } = {}
   }
 
   // 航空插头以多面柱体表达滚花外壳，红色内芯和中心接点独立呈现。
-  for (const x of portX) {
+  for (const [i,x] of portX.entries()) {
     const socket = cylinder(part(12), 0.28, 0.45, [x, 0.9, 4.44], silver); socket.rotation.x = Math.PI / 2;
     const collar = cylinder(part(12), 0.32, 0.14, [x, 0.9, 4.56], '#d4dde0'); collar.rotation.x = Math.PI / 2;
     const grip=Array.from({length:22},(_,i)=>[x+.32*Math.cos(i*.2856),.9+.32*Math.sin(i*.2856),4.57]);
     repeated(part(12),new THREE.BoxGeometry(.024,.028,.11),grip,'#8799a3');
+    const sleeve=add(part(12),new THREE.TorusGeometry(.253,.044,8,28),portColors[i],[x,.9,4.655],{metalness:.18,roughness:.57});
+    sleeve.material.userData.jack=i;
     const insert = cylinder(part(12), 0.2, 0.04, [x, 0.9, 4.69], '#ad342d'); insert.rotation.x = Math.PI / 2;
     const inner = cylinder(part(12), 0.13, 0.045, [x, 0.9, 4.72], '#58201e'); inner.rotation.x = Math.PI / 2;
     for (const dx of [-0.07, 0.07]) {
@@ -229,8 +231,13 @@ export function createRectifier({ onSelect = () => {}, onHover = () => {} } = {}
   }
 
   // 底部挤压铝散热板与两根槽钢支架，爆炸时按层次向下分离。
-  box(part(13), [10.5, 0.22, 5.8], [0, -0.25, 0.15], silver);
+  box(part(13), [10.5, 0.22, 5.8], [0, -0.25, 0.15], '#5f7b8d',{roughness:.69,envMapIntensity:.32});
   repeated(part(13), new THREE.BoxGeometry(0.075, 0.42, 5.6), Array.from({ length: 48 }, (_, i) => [-5.04 + i * 0.215, -0.55, 0.15]), '#91a7b2');
+  // 散热底板的安装槽与导热垫用于区分铝板背衬和上方功率模块。
+  for(const x of [-3.15,-.92,1.31]){
+    box(part(13),[1.76,.058,2.46],[x,-.128,-.43],'#48616c',{roughness:.78});
+    for(const v of [-.64,.64])for(const z of [-1.34,.48])cylinder(part(13),.062,.03,[x+v,-.085,z],edge);
+  }
   bolts(part(13), [[-4.9, -0.08, -2.5], [4.9, -0.08, -2.5], [-4.9, -0.08, 2.8], [4.9, -0.08, 2.8]], 0.13);
   for (const x of [-4.1, 4.1]) {
     box(part(14), [0.85, 0.35, 7], [x, -1, 0.4], '#263841');
@@ -289,7 +296,7 @@ export function createRectifier({ onSelect = () => {}, onHover = () => {} } = {}
       new THREE.MeshBasicMaterial({color:'#8ae5ef',transparent:true,opacity:.95,toneMapped:false}),7);
     const matrix=new THREE.Matrix4().makeRotationX(Math.PI/2);
     for(let j=0;j<7;j++){
-      matrix.setPosition(x,.9,4.51+.572*j);
+      matrix.setPosition(x,.9,4.51+.516*j);
       dashes.setMatrixAt(j,matrix);
     }
     labelGroup.add(dashes);guides.push(dashes);
@@ -303,19 +310,23 @@ export function createRectifier({ onSelect = () => {}, onHover = () => {} } = {}
     // 双向线缆上的锥形箭头在暂停时也保留充放电方向。负载走线在断路器和熔断器下方通过。
     let arrow=null;
     if(showArrow){
-      arrow=new THREE.Mesh(new THREE.ConeGeometry(.18,.445,14),
+      arrow=new THREE.Mesh(new THREE.ConeGeometry(.155,.50,14),
         new THREE.MeshBasicMaterial({color,depthWrite:false,depthTest:false,transparent:true,toneMapped:false}));
       arrow.renderOrder=10;flowGroup.add(arrow);
     }
     tube.renderOrder = 8; sparks.renderOrder = 9; sparks.frustumCulled = false;
     flowGroup.add(tube, sparks); branches.push({ stage, id, curve, tube, sparks, arrow, color:new THREE.Color(color),phase:0 });
   }
+  // 插头环与对应线缆使用同一帧功率。零出力时保留物理套管，熄灭指示色。
+  const collars=portIds.map(()=>[]);
   for(let i=0;i<4;i++){
     const x=portX[i],id=portIds[i];
     const path=[[x*1.27,-.51,5.97],[x*1.15,-.13,5.92],[x,.8,5.5],[x,.9,4.75]];
     pipe(flowGroup,path,'#14242d',.161);
     for(const z of [4.79,4.92,5.05,5.18]){
-      cylinder(flowGroup,.221,.088,[x,.9,z],z===4.79?'#bfcad2':portColors[i]).rotation.x=Math.PI/2;
+      const sleeve=cylinder(flowGroup,.221,.088,[x,.9,z],z===4.79?'#bfcad2':portColors[i]);
+      sleeve.rotation.x=Math.PI/2;
+      if(z!==4.79)collars[i].push(sleeve.material);
     }
     // 分开绘制插头外侧与机内走线，在面板后方切断透视线，保留四个铭牌。
     flow(1,id,path,portColors[i]);
@@ -328,24 +339,32 @@ export function createRectifier({ onSelect = () => {}, onHover = () => {} } = {}
       flow(2,id,output,'#68f0ec');
     }
   }
-  flow(3, 'bus', [[-4, 2.2, 1.1], [-1, 2.2, 1.1], [2, 2.2, 1.1], [4.1, 2.2, 1.4]], '#69f4ef');
-  const storageLink=[[1.5,2.17,1.7],[3.3,2.29,2.01],[3.6,2.68,2.98],[3.6,2.524,3.075]];
+  // 从每一个变换模块的接线柱开始累加，避免夜间仅海洋能出力时点亮风光侧铜排。
+  const taps=[...moduleX.map(x=>x+.5),3.65];
+  for(let i=0;i<3;i++){
+    const a=taps[i],b=taps[i+1];
+    flow(3,'bus',[[a,2.16,1.1],[(a+b)/2,2.16,1.1],[b,2.16,1.1]],'#69f4ef');
+    branches.at(-1).section=i;
+  }
+  // 右端同一保护节点接收储能放电与三路发电，双向接口不向待机端口画回流。
+  const storageLink=[[3.65,2.17,1.67],[4.38,2.23,1.73],[4.49,2.38,2.03],[4.11,2.53,2.47],
+    [3.63,2.68,2.87],[3.6,2.524,3.075]];
   pipe(flowGroup,storageLink,'#273b42',.086);
   for(const stage of [2,4])flow(stage,'storage',storageLink,COLORS.storage);
   const outlet=[[5.86,2.34,-.94],[6.26,2.34,-.94],[6.81,2.02,-1.02],[7.06,1.07,-.87],[7.12,-.35,-.06],[7.17,-1.31,.94]];
   pipe(flowGroup,outlet,'#11232f',.218);
   for(const x of [5.95,6.08,6.21])cylinder(flowGroup,.27,.09,[x,2.34,-.94],x===6.08?black:silver).rotation.z=Math.PI/2;
   // 输入、输出分别接到保护模块的前端子和侧端子，切断元件内部的透视光带。
-  flow(4,'loads',[[-2,2.2,1.1],[2.2,2.2,1.1],[3.65,2.17,1.1],[3.65,2.12,.935]],'#d7f8ff');
+  flow(4,'loads',[[3.65,2.17,1.67],[3.65,2.16,1.1],[3.65,2.12,.935]],'#d7f8ff');
   const outputCable=[[4.78,2.08,-.14],protectivePath.at(-1),...outlet];
   flow(4,'loads',outputCable,'#d7f8ff',true);
 
   const arrowAxis=new THREE.Vector3(0,1,0);
-  function power(id) {
+  function power(id,section) {
     if (!frame) return 0;
     if (id === 'storage') return frame.storage.powerKw;
     if (id === 'loads') return frame.bus.totalLoadKw;
-    if (id === 'bus') return frame.bus.totalLoadKw+Math.max(0,frame.storage.powerKw);
+    if (id === 'bus') return power('wind')+(section>=1?power('pv'):0)+(section>=2?power('ocean'):0);
     if (id === 'ocean') return power('wave') + power('tidal');
     return frame.devices.find(d => d.id === id)?.powerKw || 0;
   }
@@ -398,7 +417,7 @@ export function createRectifier({ onSelect = () => {}, onHover = () => {} } = {}
       transition.time += dt; const t = Math.min(1, transition.time), k = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
       explodedAmount = THREE.MathUtils.lerp(transition.from, transition.to, k); if (t === 1) transition = null;
     }
-    const activeParts = step === 1 ? [8, 9, 10, 11, 12] : step === 2 ? [4] : step === 3 ? [5] : [5, 11];
+    const activeParts = step === 1 ? [8, 9, 10, 11, 12] : step === 2 ? [4] : step === 3 ? [5] : [3, 11];
     for (const record of parts) {
       record.group.position.copy(record.base).addScaledVector(record.offset, explodedAmount);
       const port=record.id-8;
@@ -407,12 +426,21 @@ export function createRectifier({ onSelect = () => {}, onHover = () => {} } = {}
       const discharge=record.id===11 && portPower<-.01;
       const selected=record.id===hoveredId;
       if(record.id===6)shellEdge.visible=selected&&exploded;
-      if(rims[port])rims[port].visible=selected&&exploded;
+      if(rims[port]){
+        rims[port].visible=selected&&exploded;
+        for(const sleeve of collars[port]){
+          if(idle||discharge)sleeve.color.copy(idle?standbyColor:dischargeColor);
+          else sleeve.color.set(portColors[port]);
+        }
+      }
       const highlighted=selected || (focused && !exploded && activeParts.includes(record.id) && !idle);
       for (const entry of record.materials) {
         const { material } = entry;
         const recessed=exploded && hoveredId && record.id!==hoveredId;
-        if(entry.color)material.color.copy(entry.color).multiplyScalar(recessed?.22:1);
+        if(entry.color){
+          const dischargeSleeve=material.userData.jack===3&&power('storage')<-.01;
+          material.color.copy(dischargeSleeve?dischargeColor:entry.color).multiplyScalar(recessed?.22:1);
+        }
         if(entry.env!==undefined)material.envMapIntensity=entry.env*(recessed?.35:1);
         if(entry.roughness!==undefined)material.roughness=recessed?Math.max(.73,entry.roughness):entry.roughness;
         const cutaway = focused && explodedAmount < 0.01 && (record.id === 1 || record.id === 6);
@@ -453,26 +481,29 @@ export function createRectifier({ onSelect = () => {}, onHover = () => {} } = {}
     flowGroup.visible = focused && explodedAmount < 0.05;
     controlLED.material.emissiveIntensity = Math.sin(elapsed * 4) > 0 ? 1 : 0.25;
     for (const branch of branches) {
-      const active = branch.stage === step, p = power(branch.id), ratio = Math.min(1, Math.abs(p) / 500);
-      branch.tube.visible = active && Math.abs(p) > .01;
-      branch.sparks.visible = branch.tube.visible;
-      if(branch.arrow){
-        branch.arrow.visible=branch.tube.visible;
-        const tint=p<0?dischargeColor:branch.color;
-        branch.tube.material.color.copy(tint);
-        branch.arrow.material.color.copy(tint);
-        if(branch.id==='storage'&&p>0)branch.arrow.material.color.set('#56f8a3');
-        branch.tube.material.opacity=.43+.56*Math.sqrt(ratio);
-      }
+      const active=branch.stage===step,p=power(branch.id,branch.section);
+      const ratio=Math.min(1,Math.abs(p)/500);
+      // 其余步骤保留低亮度实流，储能的机内外走线在第四步合并展示，避免重叠绘制。
+      const battery=branch.id==='storage';
+      const show=battery?(step>=3?branch.stage===4:branch.stage===step):true;
+      branch.tube.visible=show&&Math.abs(p)>.01;
+      branch.sparks.visible=branch.tube.visible;
+      const focus=active||step===4&&branch.stage===3;
+      if(branch.arrow)branch.arrow.visible=branch.tube.visible&&active;
       if(!branch.tube.visible)continue;
-      const direction = branch.id === 'storage' ? (step === 1 ? (p < 0 ? 1 : -1) : (p < 0 ? -1 : 1)) : 1;
-      if(branch.arrow){
+      const direction=battery?(branch.stage===1?-Math.sign(p):Math.sign(p)):1;
+      const tint=p<0?dischargeColor:branch.color;
+      branch.tube.material.color.copy(tint);
+      branch.tube.material.opacity=focus?.55+.41*Math.sqrt(ratio):.21+.15*Math.sqrt(ratio);
+      if(branch.arrow?.visible){
+        branch.arrow.material.color.copy(tint);
+        if(battery&&p>0)branch.arrow.material.color.set('#56f8a3');
         branch.arrow.position.copy(branch.curve.getPointAt(.54));
         branch.arrow.quaternion.setFromUnitVectors(arrowAxis,branch.curve.getTangentAt(.54).multiplyScalar(direction));
       }
-      branch.phase = (branch.phase + (running?dt:0) * (0.08 + ratio * 0.5) * direction + 1) % 1;
-      branch.sparks.count = Math.max(1, Math.ceil(8 * ratio));
-      branch.sparks.material.opacity=.6+.4*Math.sqrt(ratio);
+      branch.phase=(branch.phase+(running?dt:0)*(.08+ratio*.5)*direction+1)%1;
+      branch.sparks.count=Math.max(1,Math.ceil((focus?8:4)*ratio));
+      branch.sparks.material.opacity=focus?.68+.32*Math.sqrt(ratio):.4+.3*Math.sqrt(ratio);
       for (let i = 0; i < branch.sparks.count; i++) {
         sparkDummy.position.copy(branch.curve.getPointAt((branch.phase + i / branch.sparks.count) % 1)); sparkDummy.updateMatrix(); branch.sparks.setMatrixAt(i, sparkDummy.matrix);
       }
@@ -481,5 +512,5 @@ export function createRectifier({ onSelect = () => {}, onHover = () => {} } = {}
   }
 
   update(null, 0);
-  return { group, parts, branches, update, setFocused, setExploded, setStep, setDimmed, hover, describe:id=>payload(parts[id-1]), get exploded() { return exploded; }, get step() { return step; }, get explodedAmount() { return explodedAmount; }, select: () => onSelect('rectifier') };
+  return { group, parts, branches, collars, update, setFocused, setExploded, setStep, setDimmed, hover, describe:id=>payload(parts[id-1]), get exploded() { return exploded; }, get step() { return step; }, get explodedAmount() { return explodedAmount; }, select: () => onSelect('rectifier') };
 }

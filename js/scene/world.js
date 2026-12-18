@@ -112,9 +112,12 @@ void main(){
   col+=vec3(.008,.143,.115)*pool;
   col+=vec3(.25,.51,.6)*(.7*grad.x+.5*grad.y+.18*b.a-.09);
   col=mix(col,vec3(.56,.78,.86),clamp(f*.98,0.,1.));
-  col*=1.-.62*shadow;
-  col+=spec*(1.-.6*tracing)*vec3(1.,.98,.89)*(1.-.96*shadow)*(1.-storm*.73)*(1.-pool*.72);
-  col+=foam*vec3(.81,.93,.98);
+  float nearDeck=1.-smoothstep(12.,30.,dist);
+  col=mix(col,vec3(.046,.364,.451),.22*nearDeck);
+  col*=1.-(.62-.21*nearDeck)*shadow;
+  // 甲板近景减弱细碎反光，远处保留原有波峰亮度。
+  col+=spec*(1.-.38*nearDeck)*(1.-.6*tracing)*vec3(1.,.98,.89)*(1.-.96*shadow)*(1.-storm*.73)*(1.-pool*.72);
+  col+=foam*vec3(.81,.93,.98)*(1.-nearDeck*.53);
   col=mix(col,vec3(.53,.73,.8),smoothstep(149.,492.,dist)*.78);
   col=mix(col,col*vec3(.27,.34,.47),night);
   // 追踪电路时只收敛水面高光，海况、设备颜色和物理时钟保持一致。
@@ -264,6 +267,12 @@ export function createWorld(container) {
       rim.intensity=studio?3.35:night?.85:1.4;
       controls.update();
     },
-    render(){renderer.render(scene,camera);labels.render(scene,camera);}
+    render(){
+      renderer.render(scene,camera);
+      // CSS2D 用本帧 WebGL 已更新的矩阵，避免二次遍历整座平台重新计算世界变换。
+      scene.matrixWorldAutoUpdate=false;
+      labels.render(scene,camera);
+      scene.matrixWorldAutoUpdate=true;
+    }
   };
 }

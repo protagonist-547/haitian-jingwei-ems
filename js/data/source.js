@@ -71,10 +71,23 @@ export class SimulatedSource extends DataSource {
     const morning=scenario.weather==='normal'&&previous!=='normal'&&(previous==='night'||daySec>=18*3600||daySec<6*3600);
     if(night||morning){
       const hour=night?22:CONFIG.clock.initialHour;
-      this.clockTimeSec+=(hour*3600-daySec+86400)%86400;
+      const jump=(hour*3600-daySec+86400)%86400;
+      this.clockTimeSec+=jump;
+      // 跨时段演示没有经过中间的物理秒，不把白天旧样本当作夜间最近五分钟。
+      if(jump>CONFIG.clock.stepSec)this.ems.restartPowerSampling();
     }
     this.ems.time=this.eventTime();
-    this.ems.log('演示工况切换', SCENARIOS[this.scenario.weather], this.scenario.peak ? '负载高峰已叠加' : '按日内负载规律运行', 'system', 'scenario');
+    const {weather,peak}=this.scenario;
+    if(weather!==previous){
+      const effects={
+        fault:'W01 隔离，其他浮子独立供电',hypoxia:CONFIG.farm.inflow.pen+' 来流水体溶氧下降',
+        normal:'恢复常规环境与设备输入',typhoon:'阵风改变风机出力，超过切出风速时停机',
+        rain:'辐照度下降，光伏出力受限',night:'日照归零，风速低于切入值',
+      };
+      this.ems.log(SCENARIOS[previous]+' → '+SCENARIOS[weather], SCENARIOS[weather],effects[weather], 'system', 'scenario');
+    }
+    if(peak!==previousPeak)this.ems.log('调整作业负载',peak?'负载高峰':'解除高峰',
+      peak?'增大作业负载请求':'恢复日内负载曲线','system','scenario');
     if (this.scenario.peak && !previousPeak) this.ems.log('全作业原始请求可能超过435 kW', '协调清洗与冷库作业功率', '总请求限制到435 kW，增氧与通信不参与协调；与故障切负荷分别统计', 'loads', 'coordination');
     const frame=this.buildFrame(0);
     this.recordHistory(frame);
@@ -84,10 +97,16 @@ export class SimulatedSource extends DataSource {
   /** 作业与工况同样在零时长帧立即重算，不提前积分电量。 */
   operate(index, action) {
     if (!this.farm.command(index, action)) return false;
-    const name = { feed: '投喂切换', boost: '增氧切换', clean: '清网切换', pump:'循环泵调速', up: '提网', down: '下放', stop: '卷扬停止', auto: '恢复自动' }[action];
     const frame = this.buildFrame(0);
     const u = frame.pens[index];
-    this.ems.log(u.id + ' 作业指令', name, '本笼实际供电 ' + u.total.toFixed(1) + ' kW', 'loads', 'dispatch');
+    // 暂停期间可在同一时刻多次下达相反指令。逐条列明方向与该次操作后的实供。
+    const [name,key]={
+      feed:[u.feeding?'开始投喂':'停止投喂','feeding'], boost:[u.boost?'强化增氧':'常规增氧','oxygen'],
+      clean:[u.cleaning?'开始清网':'停止清网','cleaning'], pump:[u.pumpEco?'循环泵节能':'恢复泵速','pump'],
+      up:['提网','lift'],down:['下放','lift'], stop:['卷扬停止','lift'],auto:['恢复自动'],
+    }[action];
+    const detail=key?'分路 '+u.kw[key].toFixed(2)+' kW · ':'';
+    this.ems.log(this.running?'手动作业指令':'暂停期间手动操作',u.id+' · '+name,detail+'本笼 '+u.total.toFixed(1)+' kW',u.id,'operation',key,u.kw[key]);
     frame.ems.logs = [...this.ems.logs];
     this.recordHistory(frame);
     this.emitFrame(frame);
@@ -143,15 +162,16 @@ export class SimulatedSource extends DataSource {
     for(const [index,pen] of pens.entries()){
       const low=pen.oxygen<CONFIG.farm.oxygenTarget;
       if(low===before[index])continue;
-      this.ems.log(pen.id+' 溶氧 '+pen.oxygen.toFixed(3)+' mg/L',pen.id+(low?' 溶氧偏低':' 溶氧恢复'),
+      const sample=pen.oxygen.toFixed(2);
+      const value=low&&Number(sample)>=CONFIG.farm.oxygenTarget?'＜'+sample:sample;
+      this.ems.log('溶氧 '+value+' mg/L',pen.id+(low?' 溶氧偏低':' 溶氧恢复'),
         '深水增氧 '+pen.kw.oxygen.toFixed(1)+' kW',pen.id,'water');
     }
-    const zeroMetrics = { change10Pct: 0, std60Pct: 0, deviationPct: 0 };
     const additional = [
       { id: 'storage', powerKw: result.storage.powerKw, units: [] },
       { id: 'diesel', powerKw: result.diesel.unit1.powerKw + result.diesel.unit2.powerKw, units: [result.diesel.unit1, result.diesel.unit2].map((unit, index) => ({ id: `diesel-${index + 1}`, ...unit, alarm: false })) },
       { id: 'loads', powerKw: result.bus.totalLoadKw, units: result.loads.map(load => ({ id: load.id, powerKw: load.powerKw, alarm: load.unservedKw > 0 })) },
-    ].map(device => ({ ...DEVICE_META[device.id], availableKw: device.powerKw, alarm: false, alarmReason: '', metrics: { ...zeroMetrics }, fault: false, ...device }));
+    ].map(device => ({ ...DEVICE_META[device.id], availableKw: device.powerKw, alarm: false, alarmReason: '', metrics: this.ems.powerStats(device.id,device.powerKw,DEVICE_META[device.id].ratedKw,dt).metrics, fault: false, ...device }));
     const devices = [...result.devices, ...additional].map(device => {
       // 分机电量按调度后的实供积分，不能用机组总量平均分配。
       if(['wave','wind','tidal'].includes(device.id)) for(const u of device.units){

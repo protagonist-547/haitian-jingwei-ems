@@ -1,11 +1,12 @@
 /** 本地图表：四态切换时销毁旧实例，所有曲线只使用统一仿真帧与真实推进的历史。 */
-import { unitName } from './alerts.js';
+import { unitName, number, chargeReading } from './alerts.js';
 import { CONFIG, COLORS, DEVICE_META } from '../config.js';
 import { windPower, pvPower, wavePower, tidalPower, platformLoads } from '../sim/devices.js';
-import { number } from './alerts.js';
 
 const sourceIds = ['wind', 'pv', 'wave', 'tidal', 'diesel'];
 const textColor = '#8eacbc';
+const discharge='#ffd080',charge='#57e8c5';
+const storageColor=kw=>kw<-.01?discharge:kw>.01?charge:'#b7cbd6';
 const gridColor = '#264353';
 
 /** 通用坐标图，单位写在坐标轴上，关闭数据过渡避免高倍速累积动画。 */
@@ -37,8 +38,8 @@ function chargeGauge(el){
     '<circle cx="50" cy="50" r="40.25" stroke="#173c48"/>'+
     '<circle cx="50" cy="50" r="40.25" pathLength="100" transform="rotate(-90 50 50)"/></svg><b></b><small>SOC</small>';
   const arc=el.querySelector('circle:last-child'),value=el.querySelector('b');
-  return soc=>{
-    const label=number(soc)+'%';
+  return fraction=>{
+    const soc=fraction*100,label=chargeReading(fraction);
     arc.setAttribute('stroke',soc<20?COLORS.alarm:'#47e6bd');
     arc.setAttribute('stroke-dasharray',soc+' 100');
     if(value.textContent!==label){
@@ -79,25 +80,28 @@ function energyOption(history, minutes) {
 
 /** 储能充放电在同一时刻只出现在母线的一侧，避免桑基图形成循环。 */
 function sankeyOption(frame) {
-  const nodes = [{ name: '直流母线', label:{backgroundColor:'#102d40',padding:[2,4],borderRadius:2}, itemStyle: { color: '#a8d6e0' } }];
+  const nodes = [{ name: '直流母线', label:{formatter:'母线',position:'inside',backgroundColor:'#102d40',padding:[2,4],borderRadius:2}, itemStyle: { color: '#a8d6e0' } }];
   const links = [];
   const add = (name, value, color, incoming) => {
     if (value <= 0.001) return;
-    nodes.push({ name, itemStyle: { color } });
+    // 数值直接标在支路旁，仍按实功率绘制流宽，不能放大小支路来凑显眼程度。
+    const battery=name.startsWith('储能');
+    const label={formatter:name+' '+number(value),color:battery?color:'#d8e8ef'};
+    nodes.push({name,label,itemStyle:{color}});
     links.push({ source: incoming ? name : '直流母线', target: incoming ? '直流母线' : name, value });
   };
   sourceIds.forEach(id => {
     const device = frame.devices.find(item => item.id === id);
     add({ wind: '风电', pv: '光伏', wave: '波浪', tidal: '海流', diesel: '柴油' }[id], device.powerKw, COLORS[id], true);
   });
-  if (frame.storage.powerKw < 0) add('储能放电', -frame.storage.powerKw, COLORS.storage, true);
+  if (frame.storage.powerKw < 0) add('储能放电', -frame.storage.powerKw, '#ffb356', true);
   else add('储能充电', frame.storage.powerKw, COLORS.storage, false);
   frame.loads.forEach(load => add(load.name.replace('系统', '').replace('机器人', '').replace('与卫星通信', '通信').replace('平台与航标', ''), load.powerKw, COLORS.loads, false));
   add('变换损耗', frame.bus.conversionLossKw, '#67849b', false);
   return {
     animation: false,
     tooltip: { trigger: 'item', confine: true, formatter: item => (item.dataType === 'edge' ? item.data.source + ' → ' + item.data.target : item.name) + '：' + number(item.value) + ' kW' },
-    series: [{ type: 'sankey', left: 5, right: 68, top: 5, bottom: 5, nodeWidth: 8, nodeGap: innerHeight<795?13:16, labelLayout:{moveOverlap:"shiftY"}, layoutIterations: 12, data: nodes, links, draggable: false, emphasis: { focus: 'adjacency' }, label: { color: '#d8e8ef', fontSize: innerWidth<1480?10:11 }, lineStyle: { color: 'source', opacity: 0.34, curveness: 0.5 }, itemStyle: { borderWidth: 0 } }],
+    series: [{ type: 'sankey', left: 4, right: 90, top: 7, bottom: 7, nodeWidth: 8, nodeGap: innerHeight<795?13:16, labelLayout:{moveOverlap:"shiftY"}, layoutIterations: 12, data: nodes, links, draggable: false, emphasis: { focus: 'adjacency' }, label: { color: '#d8e8ef', fontSize: innerWidth<1480?10:11 }, lineStyle: { color: 'source', opacity: 0.34, curveness: 0.5 }, itemStyle: { borderWidth: 0 } }],
   };
 }
 
@@ -108,6 +112,10 @@ function historyAxis(frame,history,unit) {
   const span=scale===60?Math.ceil(age/60):[5,10,15,20,30,45,60,90,120].find(v=>v>=age);
   const option=coordinateOption('距当前 / '+(scale===60?'分钟':'秒'),unit);
   Object.assign(option.xAxis,{min:-span,max:0,minInterval:1,splitNumber:5});
+  // 坐标轴固定在图底部。含负值时刻度不穿过曲线，首末两格也保持相同间距。
+  const count=span%4===0?4:span%3===0?3:span%5===0?5:span<=4?span:4;
+  option.xAxis.interval=span/count;
+  option.xAxis.axisLine.onZero=false;
   option.xAxis.axisLabel.hideOverlap=true;
   return {option,when:sample=>(sample.simTimeSec-end)/scale};
 }
@@ -121,11 +129,41 @@ function powerOption(frame, history, deviceId,unitId) {
   const points=history.map(sample=>[when(sample),sample.power[unitId||deviceId]]);
   const mean = points.reduce((sum, point) => sum + point[1], 0) / Math.max(1, points.length);
   const threshold = device.ratedKw * CONFIG.ems.changeThreshold;
-  option.series = [{ name: device.name, type: 'line', showSymbol: points.length === 1, symbolSize: 4, lineStyle: { color: device.recovering ? COLORS.recovering : device.alarm ? COLORS.alarm : COLORS[deviceId], width: 1.5 }, itemStyle: { color: COLORS[deviceId] }, data: points,
-    markPoint:{silent:true,symbol:'circle',symbolSize:6,label:{show:false},itemStyle:{color:device.recovering?COLORS.recovering:device.fault?COLORS.alarm:COLORS[deviceId],borderColor:'#ecf9ff',borderWidth:1},data:[{coord:[0,device.powerKw]}]},
-    markLine: { silent: true, symbol: 'none', label: { formatter: '均值 ' + number(mean), position: 'insideStartTop', color: '#c4deee', backgroundColor:'#0c283cfa', padding:[2,4], borderRadius:2, fontSize:10 }, lineStyle: { color: '#718a9b', type: 'dashed' }, data: [{ yAxis: mean }] },
-    markArea: { silent: true, label: { show: false }, itemStyle: { color: '#ef44440c' }, data: [[{ yAxis: mean + threshold }, { yAxis: Math.max(device.ratedKw, mean + threshold) }], [{ yAxis: Math.min(0, mean - threshold) }, { yAxis: mean - threshold }]] },
+  // 可调设备按实际工作范围取景。只有自然发电源绘制额定功率变化告警参考区。
+  const controlled=['storage','diesel','loads'].includes(deviceId);
+  const curveColor=device.recovering?COLORS.recovering:device.alarm?COLORS.alarm:
+    deviceId==='storage'?storageColor(device.powerKw):COLORS[deviceId];
+  const peak=Math.max(mean,...points.map(p=>p[1])),trough=Math.min(mean,...points.map(p=>p[1]));
+  const inset=Math.max(2,(peak-trough)*.12);
+  // 备用机整段未启动时，以额定容量为参考，避免零出力曲线只显示极小的局部刻度。
+  const standby=deviceId==='diesel'&&peak===0;
+  const high=standby?device.ratedKw:controlled?peak+inset:Math.max(mean+threshold,peak*1.03);
+  const low=controlled?(deviceId==='storage'?trough-inset:Math.max(0,trough-inset)):0;
+  // 等距标尺覆盖均值带和真实极值，避免末段出现 10、13 这样的不规则刻度。
+  const scale=10**Math.floor(Math.log10(Math.max(1,high-low)/3.6));
+  const spacing=scale*[1,1.5,2,2.5,3,4,5,6,8,10].find(step=>step*scale>=(high-low)/3.6);
+  // 受控设备取整数刻度，消除小范围取景的浮点尾数。原始功率样本仍保留完整精度。
+  const interval=standby?device.ratedKw/4:controlled?Math.ceil(spacing):spacing;
+  option.yAxis.max=Math.ceil(high/interval)*interval;
+  option.yAxis.min=Math.floor(low/interval)*interval;
+  option.yAxis.interval=interval;
+  const bands=[];
+  if(!controlled&&mean+threshold<option.yAxis.max)bands.push([{yAxis:mean+threshold},{yAxis:option.yAxis.max}]);
+  if(!controlled&&mean-threshold>option.yAxis.min)bands.push([{yAxis:option.yAxis.min},{yAxis:mean-threshold}]);
+  option.series = [{ name: device.name, type: 'line', showSymbol: points.length === 1, symbolSize: 4, lineStyle: { color: curveColor, width: 1.7 }, itemStyle: { color: curveColor }, data: points,
+    markPoint:{silent:true,symbol:'circle',symbolSize:6,label:{show:false},itemStyle:{color:curveColor,borderColor:'#ecf9ff',borderWidth:1},data:[{coord:[0,device.powerKw]}]},
+    markLine: { silent: true, symbol: 'none', label: { show:!controlled,formatter: '均值 ' + number(mean), position: 'insideStartTop', color: '#c4deee', backgroundColor:'#0c283cfa', padding:[2,4], borderRadius:2, fontSize:10 }, lineStyle: { color: '#718a9b', type: 'dashed' }, data: [{ yAxis: mean }] },
+    markArea: { silent: true, label: { show: false }, itemStyle: { color: '#f59c7022' }, data: bands },
   }];
+  if(deviceId==='storage'){
+    option.tooltip.valueFormatter=value=>number(value,2);
+    // 对每段历史按功率符号着色。当前状态的颜色不回涂到先前的充电或放电记录。
+    option.visualMap={type:'piecewise',show:false,dimension:1,seriesIndex:0,
+      min:-device.ratedKw,max:device.ratedKw,
+      pieces:[{gte:-device.ratedKw,lt:0,color:discharge},{gte:0,lte:device.ratedKw,color:charge}]};
+    delete option.series[0].lineStyle.color;
+    delete option.series[0].itemStyle;
+  }
   return option;
 }
 
@@ -161,9 +199,12 @@ function characteristicOption(frame, deviceId,unitId) {
     for (let h = 0; h <= 24; h += 0.1) line.push([h, platformLoads({ hour: h }, { peak: false }, 0).reduce((sum, load) => sum + load.requestedKw, 0)]);
   }
   const option = coordinateOption(xName);
-  option.series = [{ name: deviceId === 'storage' || deviceId === 'diesel' ? '运行边界' : deviceId === 'loads' ? '非高峰典型负载' : '理论出力', type: 'line', showSymbol: false, lineStyle: { color: COLORS[deviceId], width: 1.5 }, data: line },
-    { name: '当前工作点', type: 'scatter', symbolSize: 9, itemStyle: { color: device.recovering ? COLORS.recovering : device.alarm ? COLORS.alarm : '#d7f7fb', borderColor: COLORS[deviceId], borderWidth: 2 }, data: [[x, device.powerKw]] }];
-  if (secondary) option.series.push({ name: '放电边界', type: 'line', showSymbol: false, lineStyle: { color: COLORS.storage, type: 'dashed' }, data: secondary });
+  // 轴名与刻度分行，底部为中文单位留出完整行高。
+  option.grid.bottom=35;
+  if(deviceId==='storage')option.xAxis.axisLine.onZero=false;
+  option.series = [{ name: deviceId === 'storage' ? '充电边界' : deviceId === 'diesel' ? '运行边界' : deviceId === 'loads' ? '非高峰典型负载' : '理论出力', type: 'line', showSymbol: false, lineStyle: { color: deviceId==='storage'?charge:COLORS[deviceId], width: 1.5 }, data: line },
+    { name: '当前工作点', type: 'scatter', symbolSize: 9, itemStyle: { color: device.recovering ? COLORS.recovering : device.alarm ? COLORS.alarm : '#d7f7fb', borderColor: deviceId==='storage'?storageColor(device.powerKw):COLORS[deviceId], borderWidth: 2 }, data: [[x, device.powerKw]] }];
+  if (secondary) option.series.push({ name: '放电边界', type: 'line', showSymbol: false, lineStyle: { color: discharge, type: 'dashed' }, data: secondary });
   if (deviceId === 'diesel') { option.xAxis.min = 0; option.xAxis.max = 2; option.xAxis.minInterval = 1; }
   return option;
 }
@@ -173,11 +214,15 @@ function busOption(frame, history) {
   const {option,when}=historyAxis(frame,history,'V');
   option.yAxis.min = history.some(sample => sample.busVoltage < CONFIG.bus.voltageV - CONFIG.bus.maxVoltageDeviationV) ? 0 : CONFIG.bus.voltageV - CONFIG.bus.maxVoltageDeviationV;
   option.yAxis.max = CONFIG.bus.voltageV + CONFIG.bus.maxVoltageDeviationV;
-  option.yAxis.splitNumber=3;
+  if(option.yAxis.min>0)option.yAxis.interval=CONFIG.bus.maxVoltageDeviationV*2/3;
+  else option.yAxis.splitNumber=3;
+  // 在低矮图表内为大写单位保留整行，避免 V 的顶部被画布裁切。
+  option.yAxis.nameGap=7;
+  option.yAxis.nameTextStyle={color:textColor,fontSize:11,fontFamily:'Arial'};
   option.yAxis.axisLabel.hideOverlap=true;
   option.grid.top=22;option.grid.bottom=32;
   option.series = [{ name: '直流母线', type: 'line', showSymbol: history.length === 1, symbolSize: 4, lineStyle: { color: COLORS.wind, width: 1.5 }, data: history.map(sample => [when(sample), sample.busVoltage]),
-    markLine: { silent: true, symbol: 'none', label: { show: false }, lineStyle: { color: '#6e9ba5', type: 'dashed' }, data: [{ yAxis: CONFIG.bus.voltageV }] },
+    markLine: { silent: true, symbol: 'none', label: { show: false }, lineStyle: { color: '#6e9ba5', type: 'dashed' }, data: [{yAxis:CONFIG.bus.voltageV},...[1,-1].map(sign=>({yAxis:CONFIG.bus.voltageV+sign*CONFIG.bus.maxVoltageDeviationV,lineStyle:{color:'#b59057'}}))] },
     markArea: { silent: true, label: { show: false }, itemStyle: { color: '#22d3ee08' }, data: [[{ yAxis: CONFIG.bus.voltageV - CONFIG.bus.maxVoltageDeviationV }, { yAxis: CONFIG.bus.voltageV + CONFIG.bus.maxVoltageDeviationV }]] },
   }];
   return option;
@@ -221,7 +266,7 @@ export function createCharts(view) {
   }
   return {
     update(frame,history,hourly){
-      setCharge?.(frame.storage.soc*100);
+      setCharge?.(frame.storage.soc);
       if(charts.size)render(frame,history,hourly);
       else if(elements.length)latest=[frame,history,hourly];
     },

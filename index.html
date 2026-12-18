@@ -41,6 +41,35 @@
   <link rel="modulepreload" href="./vendor/three/examples/jsm/renderers/CSS2DRenderer.js">
 </head>
 <body data-view="OVERVIEW">
+  <!-- 场景首帧前以同构的六角网箱提示加载。图形内联，无需追加网络请求。 -->
+  <div id="launch" role="status">
+    <svg viewBox="-116 -101 232 202" aria-hidden="true" fill="none" stroke-linejoin="round">
+      <defs>
+        <path id="cell" d="M25 0 12.5 21.65H-12.5L-25 0-12.5-21.65H12.5Z"/>
+        <g id="pen">
+          <use href="#cell" stroke="#4dcede" fill="#0c3447"/>
+          <use href="#cell" transform="scale(.83)" stroke="#266e86"/>
+          <path d="M-10-1q2-4 5 0t5 0 5 0 5 0M-10 4q2-4 5 0t5 0 5 0 5 0" stroke="#448c9a"/>
+        </g>
+        <g id="pair"><use href="#pen" y="-50"/><use href="#pen" y="50"/></g>
+      </defs>
+      <circle r="96" stroke="#2c6178" stroke-dasharray="1 6.54"/>
+      <circle r="88" stroke="#23506a"/>
+      <g class="circuit" stroke="#73f6ea" stroke-width="2" stroke-linecap="round">
+        <circle r="88" stroke-dasharray="53 223.46"/>
+        <circle cx="88" r="2"/><circle cx="-88" r="2"/>
+      </g>
+      <use href="#pair"/>
+      <use href="#pen" x="-43.3" y="-25"/><use href="#pen" x="43.3" y="-25"/>
+      <use href="#pen" x="-43.3" y="25"/><use href="#pen" x="43.3" y="25"/>
+      <use href="#cell" stroke="#62f3db" stroke-width="1.4" fill="#125762"/>
+      <path d="M3-14-11 2H-1L-4 14 11-3H1Z" fill="#ffd078"/>
+    </svg>
+    <strong>深远海养殖能源管理系统</strong>
+    <span>正在加载三维场景</span>
+    <noscript><style>#launch span{display:none}</style>请启用 JavaScript 以显示三维场景</noscript>
+    <a href="./" hidden>重新加载</a>
+  </div>
   <div id="viewport" aria-label="可旋转和缩放的离岸养殖平台"></div>
   <div class="studio" aria-hidden="true"></div>
   <header class="topbar">
@@ -55,18 +84,23 @@
       <button data-route="DIVE" data-icon="fish">水下生态</button>
     </nav>
     <div class="top-tools">
-      <button data-go="GRID" id="tension" class="status-badge" data-level="NORMAL" title="能源紧张度">● 正常</button>
+      <button id="tension" aria-controls="site-watch" aria-expanded="false" class="status-badge" data-level="NORMAL" title="能源紧张度">● 正常</button>
       <div class="clock-block"><small>仿真推演</small><strong id="clock">08:00:00</strong></div>
       <button id="sidebar-toggle" aria-pressed="false" title="沉浸模式" aria-label="沉浸模式" data-icon="expand"></button>
     </div>
   </header>
+  <section id="site-watch" aria-label="全站告警" hidden>
+    <div id="watch-list"></div>
+    <button class="supply-link" data-inspect="storage" hidden></button>
+    <button id="watch-all" data-icon="pulse">告警与调度记录</button>
+  </section>
   <aside id="left-panel" class="side-panel left-panel" aria-label="能源与供电"></aside>
   <aside id="right-panel" class="side-panel right-panel" aria-label="运行与生态"></aside>
   <main class="stage-overlay">
     <div class="stage-heading">
       <div>
-        <div class="view-nav"><button id="back" hidden data-icon="back">返回</button><button id="overview" hidden>全景</button></div>
-        <h1 id="stage-title">多能互补养殖平台</h1>
+        <div class="view-nav"><button id="back" hidden data-icon="back">返回</button></div>
+        <div class="stage-caption"><h1 id="stage-title">多能互补养殖平台</h1><select id="pen-jump" hidden aria-label="切换网箱"></select></div>
       </div>
       <div class="view-tools">
         <button id="flow-switch" data-icon="bolt" aria-pressed="false">能流</button>
@@ -98,6 +132,20 @@
   </footer>
   <div id="model-tooltip" role="tooltip" hidden></div>
   <dialog id="photo-dialog"><button class="dialog-close" aria-label="关闭图片">×</button><img alt="装置原型放大对照"></dialog>
+  <script>
+    // 模块先安排首帧。绘制后立即移除开场，入口加载或图形初始化失败时显示重试入口。
+    document.addEventListener('DOMContentLoaded', () => requestAnimationFrame(() => {
+      const startup=document.querySelector('#launch');
+      if(window.emsApp?.world.renderer.info.render.calls){
+        startup.remove();
+        return;
+      }
+      startup.classList.add('failed');
+      const file=location.protocol==='file:';
+      startup.querySelector('span').textContent=file?'请从网站或本地 HTTP 服务打开':'场景未能启动，请检查网络和 WebGL 支持';
+      if(!file)startup.querySelector('a').hidden=false;
+    }),{once:true});
+  </script>
   <script type="module" src="./js/main.js"></script>
 </body>
 </html>

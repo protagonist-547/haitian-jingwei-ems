@@ -1,6 +1,6 @@
 /** 海工平台程序化模型：六角网箱阵列、能源舱与八类设备共用一份遥测帧。 */
 import * as THREE from 'three';
-import { signed } from '../ui/alerts.js';
+import { signed, unitName, alertUnit } from '../ui/alerts.js';
 import { resourceIdle } from '../sim/devices.js';
 import { buildIsland } from './island.js';
 import { buildCages } from './cages.js';
@@ -94,6 +94,7 @@ export function createPlatform({ onSelect = () => {} } = {}) {
   device('pv',[14.4,8.6,-4],[0,7.61,-3],[11,41,49],[12,7,-1]);
 
   const taps=[];
+  const isolatedColor=new THREE.Color('#526573');
   const wave = device('wave', [-8.4, 2, 56.75], [0, .93, 55], [9, 16, 42], [0, 2, 56.75]);
   for (let i = 0; i < 4; i++) {
     const x = -8.4 + i * 5.6, z = 56.75;
@@ -158,7 +159,7 @@ export function createPlatform({ onSelect = () => {} } = {}) {
     // 双触点之间架一把可见的闸刀，赤色绝缘柄与载流电缆分开。
     box(joint,[.276,.15,.15],[0,.012,-.54],'#ec552f');
     const pulse=mesh(mount,new THREE.SphereGeometry(.122,10,8),'#95ffff',[0,0,0],{emissive:'#5ffdfb',emissiveIntensity:1.8});
-    const ring=new THREE.Mesh(new THREE.RingGeometry(2.34,2.436,64),new THREE.MeshBasicMaterial({transparent:true,opacity:.9,toneMapped:false,depthWrite:false,side:THREE.DoubleSide}));
+    const ring=new THREE.Mesh(new THREE.RingGeometry(2.318,2.475,64),new THREE.MeshBasicMaterial({transparent:true,opacity:.9,toneMapped:false,depthWrite:false,side:THREE.DoubleSide}));
     ring.rotation.x=-Math.PI/2;ring.position.y=-.31;floater.add(ring);
     // 支路信号跟随机组状态，不允许镜头淡入在最后一帧重新点亮断路支路。
     ring.userData.signal=pulse.userData.signal=true;
@@ -212,17 +213,77 @@ export function createPlatform({ onSelect = () => {} } = {}) {
     tidalRotors.push(rotor);
   }
 
-  const storage = device('storage', [-11.6, 8.66, 5.67], [-11.6, 6.1, 5.67], [10, 7, 14], [-9.3, 7.52, 6.7]);
+  const storage = device('storage', [-11.6, 8.66, 5.67], [-11.6, 6.25, 5.67], [9.3, 7, 15.8], [-9.3, 7.52, 6.7]);
   storage.position.set(7.53,.69,.5); storage.scale.set(.91,.85,.74);
   plant.add(devices.get('storage').label);
-  sign(storage,'LFP    1.2 MWh',6.21,1.04,[-21,7.15,10.36]);
-  const cabinet=parts(storage);
-  cabinet.box([9, 4.6, 6], [-21, 6.5, 7], '#2b7063');
-  cabinet.box([9.3, 0.25, 6.3], [-21, 8.9, 7], '#5e9587');
-  for (let x = -25; x <= -17; x += 0.75) cabinet.box([0.09, 4.2, 0.12], [x, 6.5, 10.08], '#438477');
-  for (let i = 0; i < 10; i++) socLights.push(box(storage, [0.54, 0.35, 0.12], [-24.5 + i * 0.75, 8.3, 10.18], '#36e283', { emissive: '#22c55e', emissiveIntensity: 0.8 }));
-  for (const x of [-24, -18]) cabinet.box([1.8, 2.2, 0.12], [x, 6.2, 10.2], '#173e3d');
-
+  // 液冷储能舱。检修门朝外，格栅在侧，顶置换热器与电量表均使用本舱坐标。
+  const cabinet=parts(storage),coolingFans=[];
+  const neutral=new THREE.Color('#9ab5bf'),lamp=neutral.clone(),signal=neutral.clone();
+  let fanSpeed=0;
+  const enamel='#bed3d6',trim='#255863',shell='#1c746f',inset='#123643';
+  cabinet.box([8.96,4.19,5.98],[-21,6.52,7],shell);
+  cabinet.box([9.3,.3,6.3],[-21,4.37,7],dark);
+  cabinet.box([9.3,.26,6.34],[-21,8.76,7],trim);
+  cabinet.box([9.28,.12,6.29],[-21,8.95,7],enamel);
+  for(const x of [-25.39,-16.61])for(const z of [4.06,9.94]){
+    cabinet.box([.28,4.42,.28],[x,6.55,z],enamel);
+    for(const y of [4.43,8.81]){
+      cabinet.box([.39,.33,.44],[x,y,z],steel);
+      cabinet.box([.22,.12,.46],[x,y,z],dark);
+    }
+  }
+  // 底部通风格栅、维修门把手与锁杆按检修分区对齐。
+  for(const [i,x] of [-24.15,-22.05,-19.95,-17.85].entries()){
+    cabinet.box([2.06,3.36,.14],[x,6.27,10.02],inset);
+    cabinet.box([1.97,3.27,.14],[x,6.27,10.07],i===0||i===3?'#26736e':'#338e82');
+    const signX=i%2?-1:1;
+    for(const y of [4.91,6.13,7.55])cabinet.box([.12,.26,.17],[x-signX*.91,y,10.15],enamel);
+    cabinet.box([1.32,.76,.18],[x,5.19,10.12],dark);
+    for(let j=0;j<5;j++)cabinet.box([1.24,.065,.12],[x,4.91+.135*j,10.21],steel,[.29,0,0]);
+    cabinet.box([.22,.63,.17],[x+signX*.67,6.10,10.18],inset);
+    cabinet.box([.077,.37,.12],[x+signX*.67,6.12,10.28],yellow);
+    if(i===0||i===3){
+      cabinet.box([1.36,.76,.12],[x,7.17,10.15],inset);
+      for(let j=0;j<4;j++)cabinet.box([1.23,.09,.14],[x,6.91+.17*j,10.22],steel,[.32,0,0]);
+    }
+  }
+  for(const [x,info] of [[-22.05,'LFP'],[-19.95,'1.2 MWh']]){
+    cabinet.box([1.83,.9,.18],[x,7.19,10.2],inset);
+    sign(storage,info,1.76,.74,[x,7.19,10.3]);
+  }
+  cabinet.box([8.35,.57,.19],[-21,8.28,10.12],dark);
+  for(let i=0;i<10;i++)socLights.push(box(storage,[.68,.24,.055],[-24.69+.82*i,8.28,10.23],'#0a282f',
+    {emissive:'#3bffbf',emissiveIntensity:.85,metalness:.1}));
+  for(const side of [-1,1]){
+    const x=-21+side*4.48;
+    for(const z of [5.71,8.29]){
+      cabinet.box([.18,3.77,2.39],[x,6.56,z],enamel);
+      cabinet.box([.21,3.54,2.23],[x+side*.025,6.56,z],trim);
+      cabinet.box([.22,2.35,1.91],[x+side*.06,6.91,z],inset);
+      for(let k=0;k<10;k++)cabinet.box([.15,.084,1.84],[x+side*.158,5.93+.219*k,z],steel,[0,0,-.33*side]);
+      cabinet.box([.26,.29,.63],[x+side*.044,5.30,z],yellow);
+    }
+  }
+  for(let i=0;i<18;i++)cabinet.box([.12,4.16,.13],[-25+i*.47,6.53,4],trim);
+  for(const x of [-23.08,-18.92]){
+    cabinet.box([3.61,.13,4.99],[x,9.05,7],trim);
+    cabinet.box([3.43,.23,4.86],[x,9.17,7],enamel);
+    for(const z of [5.87,8.13]){
+      cabinet.round(1.09,.15,[x,9.31,z],steel);
+      cabinet.round(.97,.105,[x,9.38,z],dark);
+      // 叶片在固定格栅下绕各自的转轴运动。
+      const fan=new THREE.Group(),blades=parts(fan);
+      fan.position.set(x,9.47,z);fan.name='储能换热风扇';
+      storage.add(fan);coolingFans.push(fan);
+      for(let i=0;i<6;i++){
+        const angle=i*Math.PI/3;
+        blades.box([.74,.036,.25],[.49*Math.cos(angle),0,.49*Math.sin(angle)],'#77b7bb',[.08,-angle,0]);
+      }
+      blades.finish();
+      for(let i=-4;i<=4;i++)cabinet.box([2*Math.sqrt(1-(i*.214)**2),.04,.047],[x,9.53,z+i*.214],steel);
+      cabinet.cyl(.22,.12,[x,9.55,z],enamel);
+    }
+  }
   cabinet.finish();
 
   const diesel = device('diesel', [11.5, 9, 5.67], [11.5, 6.1, 5.67], [12, 8, 17], [10, 6.73, 6.8]);
@@ -294,7 +355,7 @@ export function createPlatform({ onSelect = () => {} } = {}) {
     for (const s of surfaces) {
       const nearby=id==='wave'&&selectedUnit&&s.unitId&&s.unitId!==selectedUnit;
       const keep = field || !id || (s.id === id && id !== 'rectifier'&&!nearby);
-      const desired = keep ? s.opacity : s.opacity * (nearby?.33:.15);
+      const desired = keep ? s.opacity : s.opacity * (nearby?.63:.15);
       if (s.fromOpacity === undefined || s.focus !== id || s.selected !== selectedUnit) { s.fromOpacity = s.material.opacity; s.focus = id; s.selected=selectedUnit; }
       s.material.opacity = THREE.MathUtils.lerp(s.fromOpacity, desired, progress);
       // 自带透明度的网衣着色器和贴花在 opacity 为 1 时仍需混合。
@@ -302,7 +363,7 @@ export function createPlatform({ onSelect = () => {} } = {}) {
       if (s.material.transparent !== transparent) { s.material.transparent = transparent; s.material.needsUpdate = true; }
       // 半透明的机械零件仍写入深度，避免多层梁柱叠加成不透明白块。
       s.material.depthWrite = s.depthWrite;
-      if(s.tint)s.material.color.copy(s.tint).multiplyScalar(keep?1:1-(nearby?.82:.94)*progress);
+      if(s.tint)s.material.color.copy(s.tint).multiplyScalar(keep?1:1-(nearby?.61:.94)*progress);
     }
     if (progress === 1 || !id || field) {
       // 网箱内的水流、投饵和选中环各自管理显隐，由父级网箱统一淡出。
@@ -311,8 +372,8 @@ export function createPlatform({ onSelect = () => {} } = {}) {
   }
 
   /** 空帧仅运行预览机械动作，标签保留待采样，不伪造遥测值。 */
-  function update(frame,dt,units,camera,elapsed) {
-    cages.forEach((cage,i) => cage.update(units[i],elapsed,dt,camera.position.distanceToSquared(cage.cage.position)<10000,frame.environment.waveHeight));
+  function update(frame,dt,units,camera,elapsed,schools) {
+    cages.forEach((cage,i) => cage.update(units[i],elapsed,dt,camera.position.distanceToSquared(cage.cage.position)<10000,frame.environment.waveHeight,schools[i].mouths));
     const env = frame?.environment || { windSpeed: 8.5, waveHeight: 1.4, wavePeriod: 6.5, tidalVelocity: 1.2 };
     for (const { rotor, index } of rotors) {
       const localWind = env.windSpeed * (1 + (index ? 1 : -1) * CONFIG.wind.spatialDifference);
@@ -323,7 +384,6 @@ export function createPlatform({ onSelect = () => {} } = {}) {
       if (!waveData?.units?.[i]?.fault && !(i === 0 && frame?.scenario?.weather === 'fault')) floater.position.y = 0.3 + Math.sin(elapsed * 2 * Math.PI / env.wavePeriod + i * 0.8) * env.waveHeight * 0.3;
     });
     tidalRotors.forEach(rotor => { rotor.rotation.z += dt * env.tidalVelocity * 1.1; });
-    socLights.forEach((light, i) => { light.material.emissiveIntensity = i < (frame?.storage.soc ?? 0.65) * 10 ? 0.9 : 0.03; });
     const hour = frame ? ((frame.clockTimeSec ?? frame.simTimeSec) / 3600) % 24 : 8;
     navigationLights.forEach(light => { light.material.emissiveIntensity = hour < 6 || hour >= 18 ? 2 : 0.25; });
     for (const e of exhaust) {
@@ -339,15 +399,17 @@ export function createPlatform({ onSelect = () => {} } = {}) {
       const data = frame.devices.find(d => d.id === id);
       const power = id === 'rectifier' ? frame.bus.renewableKw : id === 'storage' ? frame.storage.powerKw : id === 'loads' ? frame.bus.totalLoadKw : id === 'diesel' ? frame.diesel.unit1.powerKw + frame.diesel.unit2.powerKw : data?.powerKw;
       const cell=entry.labelElement.querySelector('.device-label-power');
-      const value=(id==='storage'?signed(power):(power??0).toFixed(1))+' kW';
+      const faultUnit=alertUnit(data);
+      const value=(faultUnit?faultUnit.powerKw.toFixed(2):id==='storage'?signed(power):(power??0).toFixed(1))+' kW';
       if(cell.textContent!==value)cell.textContent=value;
       const idle=resourceIdle(data,frame.environment);
       const label=entry.labelElement;
       const short={wind:'风电',pv:'光伏',tidal:'海流',wave:'波浪'};
-      const title=short[id]&&data.alarm?data.fault&&id==='wave'?'波浪 · '+data.units.filter(u=>!u.fault).length+'/'+data.units.length+' 并网':short[id]+(data.fault?' · 故障隔离':data.recovering?' · 恢复观察':' · 出力波动'):
+      const title=faultUnit?unitName(faultUnit.id)+' · '+(faultUnit.fault?'隔离':faultUnit.recovering?'恢复观察':'出力波动'):id==='storage'?(power<-.01?'储能放电':power>.01?'储能充电':'储能待机'):short[id]&&data.alarm&&!idle?data.fault&&id==='wave'?'波浪 · '+data.units.filter(u=>!u.fault).length+'/'+data.units.length+' 并网':short[id]+(data.fault?' · 故障隔离':data.recovering?' · 恢复观察':' · 出力波动'):
         idle?short[id]+' · 待机':DEVICE_META[id]?.name||'整流汇流舱';
       const name=label.querySelector('.device-label-name');
       if(name.textContent!==title)name.textContent=title;
+      if(id==='wave')entry.anchor.x=faultUnit?floats[Number(faultUnit.id.split('-')[1])-1].position.x:0;
       label.classList.toggle('alarm',!!data?.alarm);
       label.classList.toggle('recovering',!!data?.recovering);
       label.classList.toggle('unpowered',idle);
@@ -357,6 +419,10 @@ export function createPlatform({ onSelect = () => {} } = {}) {
         if (!s.material.emissive || !s.emissive) continue;
         const unit = s.unitId && data?.units?.find(u => u.id === s.unitId);
         const alarm = unit ? unit.alarm || unit.fault : data?.alarm&&!data?.units?.some(u=>u.fault);
+        if(id==='wave'&&s.tint&&focusId===id&&(!selectedUnit||selectedUnit===s.unitId)){
+          s.material.color.copy(s.tint);
+          if(unit?.fault)s.material.color.lerp(isolatedColor,.49);
+        }
         if (alarm&&!idle) {
           s.material.emissive.set((unit||data).recovering?COLORS.recovering:COLORS.alarm);
           s.material.emissiveIntensity=(focusId===id?.14:.57)*(.76+.24*Math.sin(elapsed*4.2));
@@ -364,12 +430,26 @@ export function createPlatform({ onSelect = () => {} } = {}) {
         else { s.material.emissive.copy(s.emissive); if (id !== 'storage' && id !== 'diesel') s.material.emissiveIntensity = s.intensity; }
       }
     }
+    // 格数对应电量，颜色与功率趋势一致。转速按负载平滑变化，仅作运行示意。
+    const {powerKw,soc}=frame.storage,load=Math.min(1,Math.abs(powerKw)/CONFIG.storage.maxPowerKw);
+    // 近零功率逐渐降低色彩饱和度，连续采样之间平滑换色。静止操作时直接显示选择结果。
+    signal.set(powerKw<-.01?'#ffb74d':powerKw>.01?'#3bffbf':'#9ab5bf');
+    signal.lerp(neutral,1-Math.min(1,Math.abs(powerKw)/4));
+    lamp.lerp(signal,dt>0?1-Math.exp(-dt*10):1);
+    socLights.forEach((light,i)=>{
+      light.material.emissive.copy(lamp);
+      light.material.emissiveIntensity=(.81+.58*load)*THREE.MathUtils.clamp(soc*socLights.length-i,0,1);
+    });
+    const target=Math.abs(powerKw)>.01?1+8*load:0;
+    fanSpeed+=(target-fanSpeed)*(1-Math.exp(-dt*3));
+    for(const fan of coolingFans)fan.rotation.y+=dt*fanSpeed;
     taps.forEach((tap,i)=>{
       const unit=waveData?.units?.[i];
       const fault=!!unit?.fault,selected=selectedUnit===unit?.id;
       const close=focusId==='wave';
       tap.joint.rotation.x=fault?1.48:0;
       tap.ring.visible=close&&(fault||selected);
+      tap.ring.position.y=fault?.39:-.31;
       tap.ring.material.color.set(fault?'#ff6661':unit?.recovering?COLORS.recovering:'#6deff4');
       tap.cable.material.emissive.set(fault?'#fc4038':unit?.recovering?COLORS.recovering:close?'#32bea9':'#000000');
       tap.cable.material.emissiveIntensity=fault?.94:unit?.recovering?.58:close?(selected?.89:.42):0;
