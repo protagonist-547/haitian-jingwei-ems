@@ -21,7 +21,7 @@ strong{font-weight:600}
   background:linear-gradient(#3888a110 1px,transparent 1px),linear-gradient(90deg,#3888a110 1px,transparent 1px),radial-gradient(ellipse at center,#48879a27,transparent 62%);background-size:46px 46px,46px 46px,100% 100%}
 .topbar{height:var(--bar);position:fixed;inset:0 0 auto;display:flex;justify-content:space-between;align-items:center;padding:0 clamp(14px,1.3vw,32px);background:linear-gradient(180deg,#071a2b,#041420);border-bottom:1px solid #5cacc455;box-shadow:0 5px 25px #00122433;z-index:11;white-space:nowrap}
 .brand{display:flex;align-items:center;gap:11px}
-.brand-mark{width:50px;height:50px;background:url(../assets/seaaxis.png) 5.6% 56% / 340% auto no-repeat;filter:brightness(1.45) saturate(1.12)}
+.brand-mark{width:50px;height:50px;background:url(../assets/seaaxis.png?nav) center/contain no-repeat}
 .brand strong{font-size:23px;letter-spacing:.11em;line-height:1.2;font-weight:750}
 .brand small{display:block;font:600 15px/1.18 Bahnschrift,sans-serif;letter-spacing:6px;color:#76d9e7}
 #routes{
@@ -86,6 +86,15 @@ strong{font-weight:600}
 .muted,.empty-state{color:var(--muted);font-size:12px;line-height:1.63;margin-bottom:0}
 .chart{width:100%;height:190px}
 .chart-small{height:120px}
+/* 首屏电量环与数值独立渲染。复杂曲线首次载入时沿用原尺寸，不引起面板跳动。 */
+[data-chart=soc]{position:relative;display:grid;place-content:center;text-align:center;line-height:1;gap:6px;color:#dceef3}
+[data-chart=soc] svg{position:absolute;inset:0;width:100%;height:100%}
+[data-chart=soc] b{font:700 clamp(14px,1.65vh,18px)/1 Bahnschrift,sans-serif}
+[data-chart=soc] small{font-size:10px;color:#8eacbc}
+.chart[aria-busy=true]{display:grid;place-items:center}
+.chart[aria-busy=true]::after{content:"";width:18px;height:18px;border:2px solid #224a5c;border-top-color:var(--cyan);border-radius:50%;animation:wait-chart .8s linear infinite}
+@keyframes wait-chart{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.chart[aria-busy=true]::after{animation:none}}
 .chart-tall{height:230px}
 [data-view=OVERVIEW] .side-panel{display:grid;grid-template-rows:1fr 1.24fr .92fr}
 [data-view=OVERVIEW] .right-panel{grid-template-rows:.87fr 1.32fr .97fr}

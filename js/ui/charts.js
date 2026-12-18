@@ -1,5 +1,4 @@
 /** 本地图表：四态切换时销毁旧实例，所有曲线只使用统一仿真帧与真实推进的历史。 */
-import * as echarts from '../../vendor/echarts/echarts.esm.min.js';
 import { unitName } from './alerts.js';
 import { CONFIG, COLORS, DEVICE_META } from '../config.js';
 import { windPower, pvPower, wavePower, tidalPower, platformLoads } from '../sim/devices.js';
@@ -21,17 +20,31 @@ function coordinateOption(xName, yName = 'kW') {
   };
 }
 
-/** 环形图的剩余空间只是刻度，不是另一个能源来源。 */
-function socOption(frame) {
-  const soc = frame.storage.soc * 100;
-  const color = soc < 20 ? COLORS.alarm : '#47e6bd';
-  return {
-    animation: false,
-    series: [{ type: 'pie', radius: ['73%', '88%'], center: ['50%', '50%'], startAngle: 90, silent: true, label: { show: false }, data: [{ value: soc, itemStyle: { color } }, { value: 100 - soc, itemStyle: { color: '#173c48' } }] }],
-    graphic: [
-      { type: 'text', left: 'center', top: '35%', style: { text: number(soc) + '%', fill: '#dceef3', font: 'bold 18px Bahnschrift, sans-serif' } },
-      { type: 'text', left: 'center', top: '59%', style: { text: 'SOC', fill: textColor, font: '10px Microsoft YaHei' } },
-    ],
+// 仅设备曲线和调度页需要复杂图表，避免阻塞首屏三维场景。
+let library;
+export function prepareCharts(){
+  return library??=import('../../vendor/echarts/echarts.esm.min.js').catch(error=>{
+    // 网络中断时保留物理仿真与数值读数，避免次级图表使整页不可操作。
+    console.error('图表模块加载失败',error);
+    return null;
+  });
+}
+
+/** 总览和调度共用原生电量环，圆周归一为 100，剩余弧段只表示刻度。 */
+function chargeGauge(el){
+  el.setAttribute('role','img');
+  el.innerHTML='<svg viewBox="0 0 100 100" fill="none" stroke-width="7.5" aria-hidden="true">'+
+    '<circle cx="50" cy="50" r="40.25" stroke="#173c48"/>'+
+    '<circle cx="50" cy="50" r="40.25" pathLength="100" transform="rotate(-90 50 50)"/></svg><b></b><small>SOC</small>';
+  const arc=el.querySelector('circle:last-child'),value=el.querySelector('b');
+  return soc=>{
+    const label=number(soc)+'%';
+    arc.setAttribute('stroke',soc<20?COLORS.alarm:'#47e6bd');
+    arc.setAttribute('stroke-dasharray',soc+' 100');
+    if(value.textContent!==label){
+      value.textContent=label;
+      el.setAttribute('aria-label','储能荷电状态 '+label);
+    }
   };
 }
 
@@ -170,27 +183,52 @@ function busOption(frame, history) {
   return option;
 }
 
-/** 图表实例仅随视图创建；ResizeObserver处理侧栏尺寸变化并在退出时释放。 */
+/**
+ * 图表随视图销毁。网络加载期间只保留这一页最新的完整帧。
+ * 快速跳转时，上一页的异步回调不能占用新面板或留下尺寸监听器。
+ */
 export function createCharts(view) {
-  const charts = new Map();
-  const observer = new ResizeObserver(entries => entries.forEach(entry => {
-    const chart = charts.get(entry.target.dataset.chart);
-    if (chart && entry.contentRect.width > 0) chart.resize();
+  const gauge=document.querySelector('[data-chart=soc]');
+  const setCharge=gauge&&chargeGauge(gauge);
+  const elements=[...document.querySelectorAll('[data-chart]:not([data-chart=soc])')];
+  const charts=new Map();
+  let disposed=false,latest=null;
+  const observer=new ResizeObserver(entries=>entries.forEach(entry=>{
+    const chart=charts.get(entry.target.dataset.chart);
+    if(chart&&entry.contentRect.width>0)chart.resize();
   }));
-  document.querySelectorAll('[data-chart]').forEach(element => {
-    charts.set(element.dataset.chart, echarts.init(element, null, { renderer: 'canvas', devicePixelRatio: Math.min(devicePixelRatio, 2) }));
-    observer.observe(element);
-  });
+  function render(frame,history,hourly){
+    charts.forEach((chart,id)=>{
+      const option=id==='energy'?energyOption(history,hourly)
+        :id==='sankey'?sankeyOption(frame):id==='power'?powerOption(frame,history,view.deviceId,view.unitId)
+        :id==='characteristic'?characteristicOption(frame,view.deviceId,view.unitId):busOption(frame,history);
+      chart.setOption(option,{notMerge:true,lazyUpdate:true});
+    });
+  }
+  if(elements.length){
+    elements.forEach(el=>el.setAttribute('aria-busy','true'));
+    prepareCharts().then(echarts=>{
+      if(disposed)return;
+      for(const el of elements){
+        el.removeAttribute('aria-busy');
+        if(!echarts){el.textContent='图表暂不可用';continue;}
+        charts.set(el.dataset.chart,echarts.init(el,null,{renderer:'canvas',devicePixelRatio:Math.min(devicePixelRatio,2)}));
+        observer.observe(el);
+      }
+      if(latest)render(...latest);
+      latest=null;
+    });
+  }
   return {
-    update(frame, history, hourly) {
-      charts.forEach((chart, id) => {
-        const option = id === 'soc' ? socOption(frame) : id === 'energy' ? energyOption(history, hourly)
-          : id === 'sankey' ? sankeyOption(frame) : id === 'power' ? powerOption(frame, history, view.deviceId,view.unitId)
-          : id === 'characteristic' ? characteristicOption(frame, view.deviceId,view.unitId) : busOption(frame, history);
-        chart.setOption(option, { notMerge: true, lazyUpdate: true });
-      });
+    update(frame,history,hourly){
+      setCharge?.(frame.storage.soc*100);
+      if(charts.size)render(frame,history,hourly);
+      else if(elements.length)latest=[frame,history,hourly];
     },
-    dispose() { observer.disconnect(); charts.forEach(chart => chart.dispose()); charts.clear(); },
-    resize() { charts.forEach(chart => chart.resize()); },
+    dispose(){
+      disposed=true;latest=null;observer.disconnect();
+      charts.forEach(chart=>chart.dispose());charts.clear();
+    },
+    resize(){charts.forEach(chart=>chart.resize());},
   };
 }

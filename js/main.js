@@ -10,6 +10,7 @@ import { stations, equipmentText, processText } from './ui/inspection.js';
 import { names } from './ui/farm.js';
 import { createAnnotations, equipmentPicker } from './ui/anchors.js';
 import { createPanels } from './ui/panels.js';
+import { prepareCharts } from './ui/charts.js';
 import { createSchools } from './scene/fish.js';
 import { drawIcons, icon } from './ui/icons.js';
 import { pens } from './sim/farm.js';
@@ -404,3 +405,5 @@ function animate(now) {
 changeView({state:'OVERVIEW',deviceId:null});
 window.emsApp = { fish, world, view, platform, source, flows, rectifier, panels, select, back, setStep, setAutoStep, setScenario, setSpeed, togglePause, diagnostics: () => ({ fps, state: view.state, devices: platform.devices.size, balanceErrorPct: frame?.bus.balanceErrorPct, soc: frame?.storage.soc, drawCalls: world.renderer.info.render.calls, triangles: world.renderer.info.render.triangles }) };
 requestAnimationFrame(animate);
+// 在总览已绘制后预取调度图表，打开分支时复用同一加载请求。
+requestAnimationFrame(()=>requestAnimationFrame(prepareCharts));

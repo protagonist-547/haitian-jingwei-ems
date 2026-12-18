@@ -5,14 +5,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#061725">
-  <link rel="icon" href="data:,">
+  <link rel="icon" type="image/png" href="./assets/seaaxis.png?nav">
   <title>海天经纬 · 深远海养殖能源管理系统</title>
-  <link rel="preload" as="image" href="./assets/seaaxis.png">
+  <link rel="preload" as="image" href="./assets/seaaxis.png?nav">
   <link rel="stylesheet" href="./css/style.css">
   <script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}</script>
   <!-- 先并行请求核心渲染库，避免依次解析界面、场景、仿真模块后才启动大文件传输。 -->
-  <link rel="modulepreload" href="./vendor/three/three.module.js">
-  <link rel="modulepreload" href="./vendor/echarts/echarts.esm.min.js">
+  <link rel="modulepreload" href="./vendor/three/three.module.js" fetchpriority="high">
   <link rel="modulepreload" href="./js/main.js">
   <link rel="modulepreload" href="./js/scene/world.js">
   <link rel="modulepreload" href="./js/ui/panels.js">
